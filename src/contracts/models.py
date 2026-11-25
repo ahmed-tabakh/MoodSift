@@ -21,6 +21,7 @@ class AnalysisError(StrEnum):
     IO_ERROR = "io_error"
     PERMISSION_DENIED = "permission_denied"
     FILE_NOT_FOUND = "file_not_found"
+    INTERNAL_ERROR = "internal_error"
 
 
 class TagSource(StrEnum):
@@ -206,7 +207,7 @@ class IndexedImageRecord(Contract):
     file_mtime_ms: int = Field(gt=0)
     color: ColorResult
     analysis: StoredAnalysis
-    metadata_tags: tuple[SceneTag, ...] = Field(min_length=1)
+    metadata_tags: tuple[SceneTag, ...] = Field(min_length=0)
     manual_tags: tuple[str, ...] = ()
     is_favorite: bool = False
     indexed_at_ms: int = Field(gt=0)

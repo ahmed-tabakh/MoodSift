@@ -295,6 +295,13 @@ class SqliteSearchRepository:
             )
             self._insert_fts(record)
 
+    def rebuild_fts(self) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM images_fts")
+            rows = self._conn.execute("SELECT * FROM image_records").fetchall()
+            for row in rows:
+                self._insert_fts(self._record_from_row(row))
+
     def update_user_annotations(
         self, image_id: UUID, manual_tags: tuple[str, ...], is_favorite: bool
     ) -> IndexedImageRecord | None:

@@ -10,6 +10,7 @@ from src.app.indexing import IndexingPipeline
 from src.color_extractor.extractor import PillowColorExtractor
 from src.contracts.models import (
     AnalysisError,
+    FileScanFailed,
     FileScanIndexed,
     FileScanSkip,
     GalleryFilters,
@@ -25,9 +26,10 @@ from src.sqlite_index.repository import SqliteSearchRepository
 
 
 class FakeVision:
-    def __init__(self) -> None:
+    def __init__(self, version: str = "vision-v1") -> None:
         self.available = True
         self.calls = 0
+        self.version = version
         self.results: list[VisionAnalysisResult] = []
 
     @property
@@ -36,7 +38,7 @@ class FakeVision:
 
     @property
     def model_version(self) -> str:
-        return "vision-v1"
+        return self.version
 
     def analyze_image(self, image_path: Path) -> VisionAnalysisResult:
         self.calls += 1
@@ -46,7 +48,7 @@ class FakeVision:
             reasoning=f"description of {image_path.name}",
             objects=(),
             scene_tags=(SceneTag(tag="indoor", score=0.9),),
-            model_version="vision-v1",
+            model_version=self.version,
         )
 
 
@@ -299,10 +301,10 @@ def test_changed_mtime_reindexes(
     assert report.skipped == 0
 
 
-def test_metadata_fallback_keeps_filename_and_dimension_tags(
+def test_metadata_fallback_keeps_semantic_filename_and_folder_tags(
     repository: SqliteSearchRepository, library: Path, clock: Clock
 ) -> None:
-    image = save_image(library / "photo.png")
+    image = save_image(library / "sunset_alps.png")
     vision = FakeVision()
     vision.available = False
     pipeline = make_pipeline(repository, vision, None, clock)
@@ -311,5 +313,94 @@ def test_metadata_fallback_keeps_filename_and_dimension_tags(
     assert record is not None
     analysis: StoredAnalysis = record.analysis
     assert analysis.status == "metadata_only"
-    assert any(tag.tag == "photo" for tag in analysis.scene_tags)
+    tags = {tag.tag for tag in analysis.scene_tags}
+    assert {"sunset", "alps", "library"} <= tags
+    assert "image" not in tags
+    assert "landscape" not in tags
     assert repository.list_recent(GalleryFilters(), 10, 0)[0].file_path == str(image)
+
+
+def test_model_version_bump_reanalyzes_existing_records(
+    repository: SqliteSearchRepository, library: Path, clock: Clock
+) -> None:
+    image = save_image(library / "sunset_alps.png")
+    vision = FakeVision()
+    pipeline = make_pipeline(repository, vision, FakeEmbedder(), clock)
+    first = pipeline.scan_root(library)
+    assert first.indexed == 1
+    assert first.upgraded == 0
+    original = repository.get_by_path(str(image))
+    assert original is not None
+    assert isinstance(original.analysis, VisionAnalysisSuccess)
+    assert original.analysis.model_version == "vision-v1"
+
+    vision.version = "vision-v2"
+    vision.results = [
+        VisionAnalysisSuccess(
+            reasoning="alpine ridge at dusk",
+            objects=(),
+            scene_tags=(SceneTag(tag="alpine", score=0.9),),
+            model_version="vision-v2",
+        )
+    ]
+    second = pipeline.scan_root(library)
+
+    assert second.skipped == 0
+    assert second.upgraded == 1
+    updated = repository.get_by_path(str(image))
+    assert updated is not None
+    assert isinstance(updated.analysis, VisionAnalysisSuccess)
+    assert updated.analysis.model_version == "vision-v2"
+    assert repository.get_cached_analysis(updated.sha256, "vision-v1") is not None
+    hits = repository.search_fts("alpine", GalleryFilters(), 10, 0)
+    assert [hit.record.file_path for hit in hits] == [str(image)]
+
+
+def test_failed_upgrade_keeps_previous_analysis(
+    repository: SqliteSearchRepository, library: Path, clock: Clock
+) -> None:
+    image = save_image(library / "sunset_alps.png")
+    vision = FakeVision()
+    pipeline = make_pipeline(repository, vision, FakeEmbedder(), clock)
+    pipeline.scan_root(library)
+
+    vision.version = "vision-v2"
+    vision.results = [VisionAnalysisFailed(error=AnalysisError.INVALID_JSON)]
+    report = pipeline.scan_root(library)
+
+    assert report.upgraded == 0
+    record = repository.get_by_path(str(image))
+    assert record is not None
+    assert isinstance(record.analysis, VisionAnalysisSuccess)
+    assert record.analysis.model_version == "vision-v1"
+
+
+def test_unexpected_index_error_is_isolated(
+    repository: SqliteSearchRepository,
+    library: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    good = save_image(library / "sunset_alps.png")
+    broken = save_image(library / "harbor_lights.png")
+    pipeline = make_pipeline(repository, FakeVision(), FakeEmbedder(), clock)
+    original = pipeline._index_file
+
+    def failing(root: object, path: Path) -> object:
+        if path == broken:
+            raise RuntimeError("unexpected parser failure")
+        return original(root, path)
+
+    monkeypatch.setattr(pipeline, "_index_file", failing)
+    report = pipeline.scan_root(library)
+
+    assert report.indexed == 1
+    assert report.failed == 1
+    failed = next(
+        outcome
+        for outcome in report.outcomes
+        if isinstance(outcome, FileScanFailed)
+    )
+    assert failed.file_path == str(broken)
+    assert failed.error == AnalysisError.INTERNAL_ERROR
+    assert repository.get_by_path(str(good)) is not None

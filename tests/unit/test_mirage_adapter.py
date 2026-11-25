@@ -62,6 +62,34 @@ def test_schema_mismatch_returns_failure(tmp_path: Path) -> None:
     assert result.error == AnalysisError.SCHEMA_MISMATCH
 
 
+def test_scene_tags_flatten_lists_and_drop_metadata_keys(tmp_path: Path) -> None:
+    payload = {
+        "reasoning": "calm alpine lake",
+        "scene": {
+            "setting": ["outdoor"],
+            "time_of_day": "Sunset",
+            "lighting": ["Golden Hour"],
+            "mood": ["Calm", "calm", "Serene"],
+            "colors": ["Blue", {"label": "Teal"}],
+        },
+    }
+    indexer = MirageVisionIndexer(client=FakeClient(payload))
+    result = indexer.analyze_image(make_image(tmp_path))
+    assert isinstance(result, VisionAnalysisSuccess)
+    tags = [tag.tag for tag in result.scene_tags]
+    assert tags.count("calm") == 1
+    assert {"outdoor", "sunset", "golden hour", "serene", "blue", "teal"} <= set(tags)
+    assert {"setting", "time_of_day", "lighting"} & set(tags) == set()
+
+
+def test_scene_tags_accept_plain_list(tmp_path: Path) -> None:
+    payload = {"reasoning": "x", "scene": ["Forest", "MIST", "forest"]}
+    indexer = MirageVisionIndexer(client=FakeClient(payload))
+    result = indexer.analyze_image(make_image(tmp_path))
+    assert isinstance(result, VisionAnalysisSuccess)
+    assert [tag.tag for tag in result.scene_tags] == ["forest", "mist"]
+
+
 def test_missing_file_returns_failure(tmp_path: Path) -> None:
     indexer = MirageVisionIndexer(client=FakeClient({}))
     result = indexer.analyze_image(tmp_path / "missing.png")

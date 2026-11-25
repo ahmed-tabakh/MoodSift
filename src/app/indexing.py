@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +36,7 @@ from src.folder_scanner.scanner import (
 )
 
 EMBEDDING_ERRORS = (OSError, RuntimeError, ValueError)
+LOGGER = logging.getLogger(__name__)
 
 
 class IndexingPipeline:
@@ -76,7 +78,13 @@ class IndexingPipeline:
         embedding_failures = 0
         for path in iter_image_paths(resolved):
             seen.add(str(path))
-            outcome = self._index_file(root, path)
+            try:
+                outcome = self._index_file(root, path)
+            except Exception as error:
+                LOGGER.exception("Scan failed for %s (%s)", path, type(error).__name__)
+                outcome = FileScanFailed(
+                    file_path=str(path), error=AnalysisError.INTERNAL_ERROR
+                )
             outcomes.append(outcome)
             if isinstance(outcome, FileScanIndexed):
                 indexed += 1
@@ -86,6 +94,8 @@ class IndexingPipeline:
                 skipped += 1
             else:
                 failed += 1
+        if upgraded > 0:
+            self._repository.rebuild_fts()
         removed = self._remove_missing(root, seen)
         return ScanReport(
             root=root,
@@ -143,9 +153,12 @@ class IndexingPipeline:
     ) -> bool:
         if existing is None or not fingerprint_matches(existing, fingerprint):
             return False
-        if isinstance(existing.analysis, VisionAnalysisSuccess):
+        vision = self._vision
+        if vision is None or not vision.is_available:
             return True
-        return self._vision is None or not self._vision.is_available
+        if isinstance(existing.analysis, VisionAnalysisSuccess):
+            return existing.analysis.model_version == vision.model_version
+        return False
 
     def _analysis_for(
         self,
@@ -155,9 +168,6 @@ class IndexingPipeline:
         width: int,
         height: int,
     ) -> tuple[StoredAnalysis, bool, bool]:
-        was_metadata_only = existing is not None and not isinstance(
-            existing.analysis, VisionAnalysisSuccess
-        )
         if self._vision is None or not self._vision.is_available:
             fallback = build_metadata_analysis(
                 path, width, height, AnalysisError.MODEL_LOAD_FAILED
@@ -165,13 +175,22 @@ class IndexingPipeline:
             return fallback, False, False
         cached = self._repository.get_cached_analysis(sha256, self._vision.model_version)
         if cached is not None:
-            return cached, True, was_metadata_only
+            return cached, True, self._is_upgrade(existing, cached)
         result = self._vision.analyze_image(path)
         if isinstance(result, VisionAnalysisSuccess):
             self._repository.put_cached_analysis(sha256, result)
-            return result, False, was_metadata_only
+            return result, False, self._is_upgrade(existing, result)
+        if existing is not None and isinstance(existing.analysis, VisionAnalysisSuccess):
+            return existing.analysis, False, False
         fallback = build_metadata_analysis(path, width, height, result.error)
         return fallback, False, False
+
+    def _is_upgrade(
+        self, existing: IndexedImageRecord | None, analysis: VisionAnalysisSuccess
+    ) -> bool:
+        if existing is None:
+            return False
+        return existing.analysis.model_version != analysis.model_version
 
     def _color_for(
         self,

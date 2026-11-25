@@ -14,7 +14,8 @@ from src.contracts.models import (
     VisionAnalysisSuccess,
 )
 
-MODEL_VERSION = "mirage-22mb-v1+tags-v1"
+MODEL_VERSION = "mirage-22mb-v1+tags-v2"
+EXCLUDED_SCENE_KEYS = frozenset({"setting", "time_of_day", "lighting"})
 NAN_PATTERN = re.compile(r"-?nan\(ind\)", re.IGNORECASE)
 VISION_ADAPTER: TypeAdapter[VisionAnalysisSuccess] = TypeAdapter(VisionAnalysisSuccess)
 
@@ -87,14 +88,44 @@ def _transform_objects(value: object) -> tuple[dict[str, object], ...]:
     return tuple(objects)
 
 
+def _scene_labels(value: object) -> list[str]:
+    if isinstance(value, dict):
+        label = value.get("label") or value.get("name") or value.get("tag")
+        return [label] if isinstance(label, str) and label else []
+    if isinstance(value, (list, tuple)):
+        labels: list[str] = []
+        for item in value:
+            labels.extend(_scene_labels(item))
+        return labels
+    if isinstance(value, str):
+        return [value]
+    return []
+
+
+def _normalize_tag(value: str) -> str | None:
+    normalized = value.strip().lower()
+    if not normalized:
+        return None
+    return normalized[:64]
+
+
 def _transform_scene_tags(value: object) -> tuple[dict[str, object], ...]:
     tags: dict[str, float] = {}
     if isinstance(value, dict):
         for key, item in value.items():
-            if isinstance(key, str) and key:
-                tags.setdefault(key[:64], 0.6)
-            if isinstance(item, str) and item:
-                tags.setdefault(item[:64], 0.8)
+            if isinstance(key, str):
+                normalized_key = _normalize_tag(key)
+                if normalized_key is not None and normalized_key not in EXCLUDED_SCENE_KEYS:
+                    tags.setdefault(normalized_key, 0.6)
+            for label in _scene_labels(item):
+                normalized = _normalize_tag(label)
+                if normalized is not None:
+                    tags.setdefault(normalized, 0.8)
+    else:
+        for label in _scene_labels(value):
+            normalized = _normalize_tag(label)
+            if normalized is not None:
+                tags.setdefault(normalized, 0.8)
     return tuple({"tag": tag, "score": score} for tag, score in list(tags.items())[:16])
 
 

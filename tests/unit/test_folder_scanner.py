@@ -16,6 +16,11 @@ from src.contracts.models import (
     TagSource,
     TemperatureLevel,
 )
+from src.folder_scanner.metadata import (
+    build_metadata_analysis,
+    extract_metadata_tags,
+    metadata_sources,
+)
 from src.folder_scanner.picker import resolve_manual_path
 from src.folder_scanner.scanner import (
     fingerprint_matches,
@@ -143,3 +148,25 @@ def test_resolve_manual_path_rejects_file_and_blank(tmp_path: Path) -> None:
     path = save_image(tmp_path / "image.png")
     assert resolve_manual_path(str(path)) is None
     assert resolve_manual_path("") is None
+
+
+def test_metadata_tags_keep_semantic_tokens_only() -> None:
+    tags = extract_metadata_tags(
+        Path("/mnt/c/Users/me/Pictures/image_0042.jpg"), 1920, 1080
+    )
+    assert [tag.tag for tag in tags] == ["pictures"]
+    sources = metadata_sources(Path("/mnt/c/Users/me/Pictures/image_0042.jpg"))
+    assert TagSource.DIMENSIONS not in sources
+
+
+def test_metadata_tags_keep_named_scenes() -> None:
+    tags = extract_metadata_tags(Path("/wallpapers/sunset_alps.png"), 5120, 2160)
+    assert {tag.tag for tag in tags} == {"sunset", "alps", "wallpapers"}
+
+
+def test_metadata_falls_back_to_untagged() -> None:
+    analysis = build_metadata_analysis(
+        Path("/photo.png"), 100, 100, AnalysisError.MODEL_LOAD_FAILED
+    )
+    assert [tag.tag for tag in analysis.scene_tags] == ["untagged"]
+    assert TagSource.NO_TAGS in analysis.sources

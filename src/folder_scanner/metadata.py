@@ -4,11 +4,29 @@ from pathlib import Path
 from src.contracts.models import AnalysisError, MetadataOnlyAnalysis, SceneTag, TagSource
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9]{2,}")
+STOPWORDS = frozenset(
+    {
+        "image",
+        "img",
+        "dsc",
+        "screenshot",
+        "wallpaper",
+        "photo",
+        "pic",
+        "untitled",
+    }
+)
 MAX_METADATA_TAGS = 8
 
 
 def _tokens(value: str) -> list[str]:
-    return [token.lower()[:64] for token in TOKEN_PATTERN.findall(value)]
+    tokens: list[str] = []
+    for match in TOKEN_PATTERN.findall(value):
+        token = match.lower()[:64]
+        if token.isdigit() or token in STOPWORDS:
+            continue
+        tokens.append(token)
+    return tokens
 
 
 def extract_metadata_tags(path: Path, width: int, height: int) -> tuple[SceneTag, ...]:
@@ -18,21 +36,13 @@ def extract_metadata_tags(path: Path, width: int, height: int) -> tuple[SceneTag
             tags.append(token)
         if len(tags) == MAX_METADATA_TAGS:
             break
-    if width > height:
-        orientation = "landscape"
-    elif height > width:
-        orientation = "portrait"
-    else:
-        orientation = "square"
-    if orientation not in tags:
-        tags.append(orientation)
     return tuple(SceneTag(tag=tag, score=1.0) for tag in tags[:MAX_METADATA_TAGS])
 
 
 def metadata_sources(path: Path) -> tuple[TagSource, ...]:
-    sources: list[TagSource] = [TagSource.FILENAME, TagSource.DIMENSIONS]
+    sources: list[TagSource] = [TagSource.FILENAME]
     if path.parent.name:
-        sources.insert(1, TagSource.FOLDER)
+        sources.append(TagSource.FOLDER)
     return tuple(sources)
 
 
