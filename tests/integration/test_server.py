@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from src.app.collections import CollectionStore, ExportService, SmartAlbumStore
 from src.app.indexing import IndexingPipeline
 from src.app.scan_runner import ScanRunner
 from src.app.search import HybridSearchService
@@ -60,6 +61,9 @@ def client(
         provisioner=provisioner,
         picker=FakePicker(PickedFolder(path=tmp_path / "picked")),
         open_parent=lambda path: True,
+        collections=CollectionStore(repository),
+        smart_albums=SmartAlbumStore(repository),
+        export_service=ExportService(repository),
     )
     app = create_app(services, frozenset({"testserver"}))
     with TestClient(app) as test_client:

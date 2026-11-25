@@ -13,11 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.app.backfill import MetadataBackfill
+from src.app.collections import CollectionStore, ExportService, SmartAlbumStore
 from src.app.scan_runner import ScanRunner, ScanStatus
 from src.contracts.models import (
     BackfillReport,
     BrightnessLevel,
+    Collection,
     ColorBucket,
+    ExportReport,
     GalleryFilters,
     IndexedImageRecord,
     LibraryRoot,
@@ -26,6 +29,7 @@ from src.contracts.models import (
     PickerUnavailableReason,
     ResolutionClass,
     SearchPage,
+    SmartAlbum,
     TemperatureLevel,
     UnavailablePick,
 )
@@ -60,6 +64,9 @@ class AppServices:
     provisioner: ModelProvisioner
     picker: FolderPicker | None
     open_parent: Callable[[Path], bool]
+    collections: CollectionStore
+    smart_albums: SmartAlbumStore
+    export_service: ExportService
 
 
 class ScanRequest(BaseModel):
@@ -312,6 +319,82 @@ def create_app(
         services.repository.clear_records()
         removed = services.thumbnails.clear()
         return ClearedResponse(records_cleared=True, thumbnails_removed=removed)
+
+    @app.get("/api/collections", response_model=list[Collection])
+    def list_collections() -> list[Collection]:
+        return services.collections.list_collections()
+
+    @app.post("/api/collections", response_model=Collection)
+    def create_collection(name: str, sha256_list: list[str]) -> Collection:
+        return services.collections.create_collection(name, sha256_list)
+
+    @app.get("/api/collections/{collection_id}", response_model=Collection)
+    def get_collection(collection_id: UUID) -> Collection:
+        collection = services.collections.get_collection(collection_id)
+        if collection is None:
+            raise HTTPException(status_code=404, detail="collection not found")
+        return collection
+
+    @app.patch("/api/collections/{collection_id}", response_model=Collection)
+    def rename_collection(collection_id: UUID, name: str) -> Collection:
+        collection = services.collections.rename_collection(collection_id, name)
+        if collection is None:
+            raise HTTPException(status_code=404, detail="collection not found")
+        return collection
+
+    @app.delete("/api/collections/{collection_id}")
+    def delete_collection(collection_id: UUID) -> dict[str, bool]:
+        return {"deleted": services.collections.delete_collection(collection_id)}
+
+    @app.post("/api/collections/{collection_id}/items")
+    def add_to_collection(collection_id: UUID, sha256: str) -> dict[str, bool]:
+        return {"added": services.collections.add_to_collection(collection_id, sha256)}
+
+    @app.delete("/api/collections/{collection_id}/items/{sha256}")
+    def remove_from_collection(collection_id: UUID, sha256: str) -> dict[str, bool]:
+        return {"removed": services.collections.remove_from_collection(collection_id, sha256)}
+
+    @app.get("/api/smart-albums", response_model=list[SmartAlbum])
+    def list_smart_albums() -> list[SmartAlbum]:
+        return services.smart_albums.list_smart_albums()
+
+    @app.post("/api/smart-albums", response_model=SmartAlbum)
+    def create_smart_album(name: str, filters_json: str) -> SmartAlbum:
+        return services.smart_albums.create_smart_album(name, filters_json)
+
+    @app.get("/api/smart-albums/{album_id}", response_model=SmartAlbum)
+    def get_smart_album(album_id: UUID) -> SmartAlbum:
+        album = services.smart_albums.get_smart_album(album_id)
+        if album is None:
+            raise HTTPException(status_code=404, detail="smart album not found")
+        return album
+
+    @app.patch("/api/smart-albums/{album_id}", response_model=SmartAlbum)
+    def rename_smart_album(album_id: UUID, name: str) -> SmartAlbum:
+        album = services.smart_albums.rename_smart_album(album_id, name)
+        if album is None:
+            raise HTTPException(status_code=404, detail="smart album not found")
+        return album
+
+    @app.delete("/api/smart-albums/{album_id}")
+    def delete_smart_album(album_id: UUID) -> dict[str, bool]:
+        return {"deleted": services.smart_albums.delete_smart_album(album_id)}
+
+    @app.get("/api/smart-albums/{album_id}/items", response_model=list[str])
+    def smart_album_items(album_id: UUID) -> list[str]:
+        return services.smart_albums.items_for_smart_album(album_id)
+
+    class ExportRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        sha256_list: list[str]
+        target_dir: str = Field(min_length=1)
+        roots: list[str] = Field(default_factory=list)
+
+    @app.post("/api/export", response_model=ExportReport)
+    def export(request: ExportRequest) -> ExportReport:
+        return services.export_service.export_sha256_list(
+            request.sha256_list, Path(request.target_dir), request.roots
+        )
 
     @app.get("/")
     def index() -> FileResponse:
