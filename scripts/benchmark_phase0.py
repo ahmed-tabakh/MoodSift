@@ -97,8 +97,8 @@ class BenchmarkReport(BaseModel):
     synthetic_rows: int
     synthetic_10k_p95_ms: float
     pipelines: tuple[PipelineReport, ...]
-    gate_passed: bool
-    gate_failures: tuple[str, ...]
+    gate_passed: bool | None = None
+    gate_failures: tuple[str, ...] = ()
 
 
 def p95(values: Sequence[float]) -> float:
@@ -451,6 +451,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--synthetic-rows", type=int, default=10000)
     parser.add_argument("--skip-mirage", action="store_true")
     parser.add_argument("--skip-clip", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -465,7 +466,15 @@ def main(argv: list[str] | None = None) -> int:
     if not queries_path.is_file():
         print(f"Queries file not found: {queries_path}")
         return 2
-    dataset = BenchmarkDataset.model_validate_json(queries_path.read_text(encoding="utf-8"))
+    if args.dry_run:
+        import json
+        raw = json.loads(queries_path.read_text(encoding="utf-8"))
+        for query in raw.get("queries", []):
+            if "relevant_sha256" not in query or len(query["relevant_sha256"]) == 0:
+                query["relevant_sha256"] = ["0" * 64]
+        dataset = BenchmarkDataset.model_validate(raw)
+    else:
+        dataset = BenchmarkDataset.model_validate_json(queries_path.read_text(encoding="utf-8"))
     vision = None if args.skip_mirage else MirageVisionIndexer()
     embedder = None if args.skip_clip else create_embedder()
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -506,9 +515,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             synthetic_p95 = measure_synthetic(repository, args.synthetic_rows)
             pipelines = (filename, fts5, clip, hybrid)
-            gate_passed, gate_failures = evaluate_gate(
-                pipelines, stats, synthetic_p95
-            )
+            if args.dry_run:
+                gate_passed = None
+                gate_failures = ()
+            else:
+                gate_passed, gate_failures = evaluate_gate(
+                    pipelines, stats, synthetic_p95
+                )
             report = BenchmarkReport(
                 device=args.device,
                 image_count=stats.image_count,
@@ -528,6 +541,8 @@ def main(argv: list[str] | None = None) -> int:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     print(report.model_dump_json(indent=2))
+    if args.dry_run:
+        return 0
     return 0 if report.gate_passed else 1
 
 
