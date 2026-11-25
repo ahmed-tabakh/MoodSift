@@ -1,3 +1,4 @@
+import mimetypes
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -11,14 +12,19 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.app.backfill import MetadataBackfill
 from src.app.scan_runner import ScanRunner, ScanStatus
 from src.contracts.models import (
+    BackfillReport,
     BrightnessLevel,
+    ColorBucket,
     GalleryFilters,
     IndexedImageRecord,
     LibraryRoot,
+    Orientation,
     PickerOutcome,
     PickerUnavailableReason,
+    ResolutionClass,
     SearchPage,
     TemperatureLevel,
     UnavailablePick,
@@ -103,11 +109,17 @@ def _filters(
     favorites: bool,
     brightness: BrightnessLevel | None,
     temperature: TemperatureLevel | None,
+    orientation: Orientation | None,
+    resolution_class: ResolutionClass | None,
+    color_bucket: ColorBucket | None,
 ) -> GalleryFilters:
     return GalleryFilters(
         favorites_only=favorites,
         brightness=brightness,
         temperature=temperature,
+        orientation=orientation,
+        resolution_class=resolution_class,
+        color_bucket=color_bucket,
     )
 
 
@@ -187,9 +199,22 @@ def create_app(
         favorites: bool = False,
         brightness: BrightnessLevel | None = None,
         temperature: TemperatureLevel | None = None,
+        orientation: Orientation | None = None,
+        resolution_class: ResolutionClass | None = None,
+        color_bucket: ColorBucket | None = None,
     ) -> SearchPage:
         return services.search.search(
-            q, _filters(favorites, brightness, temperature), limit, offset
+            q,
+            _filters(
+                favorites,
+                brightness,
+                temperature,
+                orientation,
+                resolution_class,
+                color_bucket,
+            ),
+            limit,
+            offset,
         )
 
     @app.get("/api/images/{image_id}", response_model=IndexedImageRecord)
@@ -217,6 +242,54 @@ def create_app(
             media_type="image/jpeg",
             headers={"Cache-Control": "private, max-age=86400"},
         )
+
+    @app.get("/api/images/{image_id}/file")
+    def original_file(image_id: UUID) -> FileResponse:
+        record = services.repository.get_by_id(image_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        root = next(
+            (
+                candidate
+                for candidate in services.repository.list_roots()
+                if candidate.id == record.root_id
+            ),
+            None,
+        )
+        if root is not None and not root.is_available:
+            raise HTTPException(status_code=410, detail="library root is offline")
+        try:
+            resolved = Path(record.file_path).resolve(strict=True)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="image file is missing") from None
+        except OSError:
+            raise HTTPException(status_code=410, detail="image is unavailable") from None
+        if root is not None:
+            try:
+                root_resolved = Path(root.root_path).resolve(strict=True)
+            except OSError:
+                raise HTTPException(
+                    status_code=410, detail="library root is offline"
+                ) from None
+            if not resolved.is_relative_to(root_resolved):
+                raise HTTPException(
+                    status_code=403, detail="image escapes its library root"
+                )
+        if not resolved.is_file():
+            raise HTTPException(status_code=404, detail="image file is missing")
+        media_type, _ = mimetypes.guess_type(resolved.name)
+        return FileResponse(
+            resolved,
+            media_type=media_type or "application/octet-stream",
+            headers={
+                "Cache-Control": "private, max-age=3600",
+                "ETag": f'"{record.sha256}"',
+            },
+        )
+
+    @app.post("/api/maintenance/backfill", response_model=BackfillReport)
+    def backfill() -> BackfillReport:
+        return MetadataBackfill(services.repository).run()
 
     @app.post("/api/images/{image_id}/annotations", response_model=IndexedImageRecord)
     def annotate(image_id: UUID, update: AnnotationUpdate) -> IndexedImageRecord:

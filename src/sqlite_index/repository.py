@@ -8,13 +8,17 @@ from uuid import UUID
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
 
+from src.color_extractor.buckets import classify_color
 from src.contracts.models import (
+    ColorBucket,
     ColorProfile,
     ColorResult,
     EmbeddingRecord,
     GalleryFilters,
     IndexedImageRecord,
     LibraryRoot,
+    Orientation,
+    ResolutionClass,
     SceneTag,
     SearchHit,
     StoredAnalysis,
@@ -22,6 +26,8 @@ from src.contracts.models import (
     VectorHit,
     VisionAnalysisSuccess,
 )
+from src.folder_scanner.geometry import classify_orientation, classify_resolution
+from src.sqlite_index.migrations import apply_migrations
 
 COLOR_ADAPTER: TypeAdapter[ColorResult] = TypeAdapter(ColorResult)
 ANALYSIS_ADAPTER: TypeAdapter[StoredAnalysis] = TypeAdapter(StoredAnalysis)
@@ -44,10 +50,7 @@ class SqliteSearchRepository:
         self._initialize()
 
     def _initialize(self) -> None:
-        migration_path = (
-            Path(__file__).resolve().parents[2] / "migrations" / "001_initial_schema.sql"
-        )
-        self._conn.executescript(migration_path.read_text(encoding="utf-8"))
+        apply_migrations(self._conn)
         self._conn.commit()
 
     def close(self) -> None:
@@ -65,6 +68,15 @@ class SqliteSearchRepository:
         if filters.temperature is not None:
             clauses.append(f"{alias}.temperature = ?")
             params.append(filters.temperature.value)
+        if filters.orientation is not None:
+            clauses.append(f"{alias}.orientation = ?")
+            params.append(filters.orientation.value)
+        if filters.resolution_class is not None:
+            clauses.append(f"{alias}.resolution_class = ?")
+            params.append(filters.resolution_class.value)
+        if filters.color_bucket is not None:
+            clauses.append(f"{alias}.color_bucket = ?")
+            params.append(filters.color_bucket.value)
         return " AND ".join(clauses), params
 
     def _fts_match(self, query: str) -> str | None:
@@ -75,16 +87,37 @@ class SqliteSearchRepository:
 
     def _record_from_row(self, row: sqlite3.Row) -> IndexedImageRecord:
         manual_tags_raw = cast(list[str], json.loads(cast(str, row["manual_tags_json"])))
+        width = cast(int, row["width"])
+        height = cast(int, row["height"])
+        color = COLOR_ADAPTER.validate_json(cast(str, row["color_json"]))
+        orientation_raw = cast(str | None, row["orientation"])
+        resolution_raw = cast(str | None, row["resolution_class"])
+        bucket_raw = cast(str | None, row["color_bucket"])
         return IndexedImageRecord(
             id=UUID(cast(str, row["id"])),
             root_id=UUID(cast(str, row["root_id"])),
             sha256=cast(str, row["sha256"]),
             file_path=cast(str, row["file_path"]),
-            width=cast(int, row["width"]),
-            height=cast(int, row["height"]),
+            width=width,
+            height=height,
+            orientation=(
+                Orientation(orientation_raw)
+                if orientation_raw is not None
+                else classify_orientation(width, height)
+            ),
+            resolution_class=(
+                ResolutionClass(resolution_raw)
+                if resolution_raw is not None
+                else classify_resolution(width, height)
+            ),
+            color_bucket=(
+                ColorBucket(bucket_raw)
+                if bucket_raw is not None
+                else classify_color(color)
+            ),
             file_size_bytes=cast(int, row["file_size_bytes"]),
             file_mtime_ms=cast(int, row["file_mtime_ms"]),
-            color=COLOR_ADAPTER.validate_json(cast(str, row["color_json"])),
+            color=color,
             analysis=ANALYSIS_ADAPTER.validate_json(cast(str, row["analysis_json"])),
             metadata_tags=TAG_TUPLE_ADAPTER.validate_json(cast(str, row["metadata_tags_json"])),
             manual_tags=tuple(manual_tags_raw),
@@ -103,6 +136,9 @@ class SqliteSearchRepository:
             record.file_path,
             record.width,
             record.height,
+            record.orientation.value,
+            record.resolution_class.value,
+            record.color_bucket.value,
             record.file_size_bytes,
             record.file_mtime_ms,
             brightness,
@@ -285,11 +321,12 @@ class SqliteSearchRepository:
             self._conn.execute(
                 """
                 INSERT INTO image_records (
-                    id, root_id, sha256, file_path, width, height, file_size_bytes,
-                    file_mtime_ms, brightness, temperature, color_json, analysis_json,
+                    id, root_id, sha256, file_path, width, height, orientation,
+                    resolution_class, color_bucket, file_size_bytes, file_mtime_ms,
+                    brightness, temperature, color_json, analysis_json,
                     metadata_tags_json, manual_tags_json, is_favorite, indexed_at_ms
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 self._record_values(record),
             )
@@ -467,6 +504,46 @@ class SqliteSearchRepository:
             )
             for row in rows
         ]
+
+    def list_records_missing_metadata(self) -> list[IndexedImageRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM image_records
+                WHERE orientation IS NULL
+                   OR resolution_class IS NULL
+                   OR color_bucket IS NULL
+                ORDER BY file_path
+                """
+            ).fetchall()
+        return [self._record_from_row(row) for row in rows]
+
+    def update_metadata(
+        self,
+        image_id: UUID,
+        width: int,
+        height: int,
+        orientation: Orientation,
+        resolution_class: ResolutionClass,
+        color_bucket: ColorBucket,
+    ) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                UPDATE image_records
+                SET width = ?, height = ?, orientation = ?, resolution_class = ?,
+                    color_bucket = ?
+                WHERE id = ?
+                """,
+                (
+                    width,
+                    height,
+                    orientation.value,
+                    resolution_class.value,
+                    color_bucket.value,
+                    str(image_id),
+                ),
+            )
 
     def delete_by_ids(self, ids: list[UUID]) -> int:
         deleted = 0

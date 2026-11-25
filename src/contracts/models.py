@@ -50,6 +50,39 @@ class SaturationLevel(StrEnum):
     VIBRANT = "vibrant"
 
 
+class Orientation(StrEnum):
+    ULTRAWIDE = "ultrawide"
+    LANDSCAPE = "landscape"
+    SQUARE = "square"
+    PORTRAIT = "portrait"
+
+
+class ResolutionClass(StrEnum):
+    UHD_4K = "4k_plus"
+    QHD_2K = "2k"
+    FHD_1080P = "1080p"
+    BELOW_1080P = "below_1080p"
+
+
+class ColorBucket(StrEnum):
+    BLACK = "black"
+    WHITE = "white"
+    GRAY = "gray"
+    RED = "red"
+    ORANGE = "orange"
+    YELLOW = "yellow"
+    LIME = "lime"
+    GREEN = "green"
+    TEAL = "teal"
+    CYAN = "cyan"
+    BLUE = "blue"
+    INDIGO = "indigo"
+    VIOLET = "violet"
+    MAGENTA = "magenta"
+    PINK = "pink"
+    UNKNOWN = "unknown"
+
+
 class PickerUnavailableReason(StrEnum):
     NO_TK = "NO_TK"
     NO_DISPLAY = "NO_DISPLAY"
@@ -203,6 +236,9 @@ class IndexedImageRecord(Contract):
     file_path: str = Field(min_length=1)
     width: int = Field(gt=0)
     height: int = Field(gt=0)
+    orientation: Orientation
+    resolution_class: ResolutionClass
+    color_bucket: ColorBucket
     file_size_bytes: int = Field(gt=0)
     file_mtime_ms: int = Field(gt=0)
     color: ColorResult
@@ -250,6 +286,9 @@ class GalleryFilters(Contract):
     favorites_only: bool = False
     brightness: BrightnessLevel | None = None
     temperature: TemperatureLevel | None = None
+    orientation: Orientation | None = None
+    resolution_class: ResolutionClass | None = None
+    color_bucket: ColorBucket | None = None
 
 
 class SearchHit(Contract):
@@ -274,6 +313,13 @@ class ScanReport(Contract):
     failed: int = Field(ge=0)
     removed: int = Field(ge=0)
     embedding_failures: int = Field(ge=0)
+
+
+class BackfillReport(Contract):
+    candidates: int = Field(ge=0)
+    repaired: int = Field(ge=0)
+    skipped_unavailable: int = Field(ge=0)
+    failed: int = Field(ge=0)
 
 
 class VectorHit(Contract):

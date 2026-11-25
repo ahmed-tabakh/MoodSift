@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
+from src.color_extractor.buckets import classify_color
 from src.contracts.models import (
     AnalysisError,
     ColorProfile,
@@ -26,6 +27,7 @@ from src.contracts.ports import (
     SemanticEmbedder,
     VisionIndexer,
 )
+from src.folder_scanner.geometry import classify_orientation, classify_resolution
 from src.folder_scanner.metadata import build_metadata_analysis, extract_metadata_tags
 from src.folder_scanner.scanner import (
     FileFingerprint,
@@ -131,6 +133,9 @@ class IndexingPipeline:
             file_path=str(path),
             width=width,
             height=height,
+            orientation=classify_orientation(width, height),
+            resolution_class=classify_resolution(width, height),
+            color_bucket=classify_color(color),
             file_size_bytes=max(1, fingerprint.file_size_bytes),
             file_mtime_ms=max(1, fingerprint.file_mtime_ms),
             color=color,

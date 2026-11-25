@@ -8,9 +8,12 @@ from PIL import Image
 from src.contracts.models import (
     AnalysisError,
     BrightnessLevel,
+    ColorBucket,
     ColorProfile,
     IndexedImageRecord,
     MetadataOnlyAnalysis,
+    Orientation,
+    ResolutionClass,
     SaturationLevel,
     SceneTag,
     TagSource,
@@ -46,6 +49,9 @@ def make_record(path: Path, sha256: str) -> IndexedImageRecord:
         file_path=str(path),
         width=8,
         height=8,
+        orientation=Orientation.SQUARE,
+        resolution_class=ResolutionClass.BELOW_1080P,
+        color_bucket=ColorBucket.UNKNOWN,
         file_size_bytes=max(1, info.st_size),
         file_mtime_ms=max(1, info.st_mtime_ns // 1_000_000),
         color=ColorProfile(

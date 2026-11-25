@@ -3,12 +3,15 @@ from typing import Protocol
 from uuid import UUID
 
 from src.contracts.models import (
+    ColorBucket,
     ColorResult,
     EmbeddingRecord,
     GalleryFilters,
     IndexedImageRecord,
     LibraryRoot,
+    Orientation,
     PickerOutcome,
+    ResolutionClass,
     ScanReport,
     SearchHit,
     SearchPage,
@@ -117,6 +120,18 @@ class SearchRepository(Protocol):
     ) -> list[IndexedImageRecord]: ...
 
     def list_records_for_root(self, root_id: UUID) -> list[StoredPath]: ...
+
+    def list_records_missing_metadata(self) -> list[IndexedImageRecord]: ...
+
+    def update_metadata(
+        self,
+        image_id: UUID,
+        width: int,
+        height: int,
+        orientation: Orientation,
+        resolution_class: ResolutionClass,
+        color_bucket: ColorBucket,
+    ) -> None: ...
 
     def delete_by_ids(self, ids: list[UUID]) -> int: ...
 

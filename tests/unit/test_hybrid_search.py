@@ -7,11 +7,14 @@ import pytest
 from src.app.search import HybridSearchService
 from src.contracts.models import (
     BrightnessLevel,
+    ColorBucket,
     ColorProfile,
     EmbeddingRecord,
     GalleryFilters,
     IndexedImageRecord,
     LibraryRoot,
+    Orientation,
+    ResolutionClass,
     SaturationLevel,
     SceneTag,
     TemperatureLevel,
@@ -60,6 +63,9 @@ def make_record(
         file_path=file_path,
         width=10,
         height=10,
+        orientation=Orientation.SQUARE,
+        resolution_class=ResolutionClass.BELOW_1080P,
+        color_bucket=ColorBucket.UNKNOWN,
         file_size_bytes=1,
         file_mtime_ms=1,
         color=ColorProfile(

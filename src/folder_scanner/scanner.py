@@ -22,6 +22,8 @@ PARTIAL_SUFFIXES = (
     ".filepart",
 )
 HASH_CHUNK_SIZE = 1_048_576
+EXIF_ORIENTATION_TAG = 0x0112
+SWAPPED_ORIENTATIONS = frozenset({5, 6, 7, 8})
 
 
 class FileFingerprint(BaseModel):
@@ -120,12 +122,24 @@ def file_mtime_ms(path: Path) -> int:
     return max(1, fingerprint.file_mtime_ms)
 
 
+def _exif_orientation(image: Image.Image) -> int:
+    try:
+        exif = image.getexif()
+    except (AttributeError, OSError, ValueError):
+        return 1
+    value = exif.get(EXIF_ORIENTATION_TAG, 1)
+    return value if isinstance(value, int) else 1
+
+
 def read_image_dimensions(path: Path) -> tuple[int, int] | None:
     try:
         with Image.open(path) as image:
             width, height = image.size
+            orientation = _exif_orientation(image)
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         return None
     if width <= 0 or height <= 0:
         return None
+    if orientation in SWAPPED_ORIENTATIONS:
+        return height, width
     return width, height
