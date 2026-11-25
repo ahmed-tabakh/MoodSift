@@ -1,0 +1,87 @@
+{
+  "queries": [
+    {
+      "id": "q01",
+      "text": "night neon street",
+      "category": "scene",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "filters": {
+        "brightness": "dark",
+        "temperature": "cool"
+      }
+    },
+    {
+      "id": "q02",
+      "text": "laptop on a wooden desk",
+      "category": "object",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000002"
+      ],
+      "filters": {}
+    },
+    {
+      "id": "q03",
+      "text": "sunset over the ocean",
+      "category": "scene",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000003"
+      ],
+      "filters": {
+        "temperature": "warm"
+      }
+    },
+    {
+      "id": "q04",
+      "text": "red abstract texture",
+      "category": "color",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000004"
+      ],
+      "filters": {}
+    },
+    {
+      "id": "q05",
+      "text": "bright minimalist interior",
+      "category": "scene",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000005"
+      ],
+      "filters": {
+        "brightness": "bright"
+      }
+    },
+    {
+      "id": "q06",
+      "text": "cat portrait",
+      "category": "object",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000006"
+      ],
+      "filters": {}
+    },
+    {
+      "id": "q07",
+      "text": "wallpaper",
+      "category": "metadata",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000007"
+      ],
+      "filters": {
+        "favorites_only": true
+      }
+    },
+    {
+      "id": "q08",
+      "text": "forest path in fog",
+      "category": "scene",
+      "relevant_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000008"
+      ],
+      "filters": {
+        "temperature": "cool"
+      }
+    }
+  ]
+}

@@ -1,0 +1,497 @@
+import json
+import sqlite3
+import threading
+from pathlib import Path
+from typing import cast
+from uuid import UUID
+
+import numpy as np
+from pydantic import TypeAdapter, ValidationError
+
+from src.contracts.models import (
+    ColorProfile,
+    ColorResult,
+    EmbeddingRecord,
+    GalleryFilters,
+    IndexedImageRecord,
+    LibraryRoot,
+    SceneTag,
+    SearchHit,
+    StoredAnalysis,
+    StoredPath,
+    VectorHit,
+    VisionAnalysisSuccess,
+)
+
+COLOR_ADAPTER: TypeAdapter[ColorResult] = TypeAdapter(ColorResult)
+ANALYSIS_ADAPTER: TypeAdapter[StoredAnalysis] = TypeAdapter(StoredAnalysis)
+TAG_TUPLE_ADAPTER: TypeAdapter[tuple[SceneTag, ...]] = TypeAdapter(tuple[SceneTag, ...])
+VISION_ADAPTER: TypeAdapter[VisionAnalysisSuccess] = TypeAdapter(VisionAnalysisSuccess)
+
+
+class SqliteSearchRepository:
+    def __init__(self, db_path: Path | str) -> None:
+        self._db_path = str(db_path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute("PRAGMA synchronous = NORMAL")
+        self._conn.execute("PRAGMA secure_delete = ON")
+        if self._db_path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode = WAL")
+        self._initialize()
+
+    def _initialize(self) -> None:
+        migration_path = (
+            Path(__file__).resolve().parents[2] / "migrations" / "001_initial_schema.sql"
+        )
+        self._conn.executescript(migration_path.read_text(encoding="utf-8"))
+        self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def _filter_sql(self, filters: GalleryFilters, alias: str = "r") -> tuple[str, list[object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if filters.favorites_only:
+            clauses.append(f"{alias}.is_favorite = 1")
+        if filters.brightness is not None:
+            clauses.append(f"{alias}.brightness = ?")
+            params.append(filters.brightness.value)
+        if filters.temperature is not None:
+            clauses.append(f"{alias}.temperature = ?")
+            params.append(filters.temperature.value)
+        return " AND ".join(clauses), params
+
+    def _fts_match(self, query: str) -> str | None:
+        tokens = [token for token in query.replace('"', " ").split() if token]
+        if not tokens:
+            return None
+        return " ".join(f'"{token}"' for token in tokens)
+
+    def _record_from_row(self, row: sqlite3.Row) -> IndexedImageRecord:
+        manual_tags_raw = cast(list[str], json.loads(cast(str, row["manual_tags_json"])))
+        return IndexedImageRecord(
+            id=UUID(cast(str, row["id"])),
+            root_id=UUID(cast(str, row["root_id"])),
+            sha256=cast(str, row["sha256"]),
+            file_path=cast(str, row["file_path"]),
+            width=cast(int, row["width"]),
+            height=cast(int, row["height"]),
+            file_size_bytes=cast(int, row["file_size_bytes"]),
+            file_mtime_ms=cast(int, row["file_mtime_ms"]),
+            color=COLOR_ADAPTER.validate_json(cast(str, row["color_json"])),
+            analysis=ANALYSIS_ADAPTER.validate_json(cast(str, row["analysis_json"])),
+            metadata_tags=TAG_TUPLE_ADAPTER.validate_json(cast(str, row["metadata_tags_json"])),
+            manual_tags=tuple(manual_tags_raw),
+            is_favorite=bool(cast(int, row["is_favorite"])),
+            indexed_at_ms=cast(int, row["indexed_at_ms"]),
+        )
+
+    def _record_values(self, record: IndexedImageRecord) -> tuple[object, ...]:
+        color = record.color
+        brightness = color.brightness.value if isinstance(color, ColorProfile) else None
+        temperature = color.temperature.value if isinstance(color, ColorProfile) else None
+        return (
+            str(record.id),
+            str(record.root_id),
+            record.sha256,
+            record.file_path,
+            record.width,
+            record.height,
+            record.file_size_bytes,
+            record.file_mtime_ms,
+            brightness,
+            temperature,
+            COLOR_ADAPTER.dump_json(color).decode("utf-8"),
+            ANALYSIS_ADAPTER.dump_json(record.analysis).decode("utf-8"),
+            TAG_TUPLE_ADAPTER.dump_json(record.metadata_tags).decode("utf-8"),
+            json.dumps(list(record.manual_tags)),
+            int(record.is_favorite),
+            record.indexed_at_ms,
+        )
+
+    def _fts_values(self, record: IndexedImageRecord) -> tuple[str, str, str, str, str]:
+        analysis = record.analysis
+        scene_tags = " ".join(tag.tag for tag in analysis.scene_tags)
+        metadata_tags = " ".join(tag.tag for tag in record.metadata_tags)
+        manual_tags = " ".join(record.manual_tags)
+        if isinstance(analysis, VisionAnalysisSuccess):
+            object_labels = " ".join(item.label for item in analysis.objects)
+            reasoning = analysis.reasoning
+        else:
+            object_labels = ""
+            reasoning = ""
+        return manual_tags, scene_tags, object_labels, metadata_tags, reasoning
+
+    def _insert_fts(self, record: IndexedImageRecord) -> None:
+        values = self._fts_values(record)
+        self._conn.execute(
+            """
+            INSERT INTO images_fts
+                (image_id, manual_tags, scene_tags, object_labels, metadata_tags, reasoning)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (str(record.id), *values),
+        )
+
+    def _delete_fts(self, image_id: str) -> None:
+        self._conn.execute("DELETE FROM images_fts WHERE image_id = ?", (image_id,))
+
+    def upsert_root(self, root: LibraryRoot) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO library_roots (id, root_path, is_available, last_scanned_ms, device_id)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(root_path) DO UPDATE SET
+                    is_available = excluded.is_available,
+                    last_scanned_ms = excluded.last_scanned_ms,
+                    device_id = excluded.device_id
+                """,
+                (
+                    str(root.id),
+                    root.root_path,
+                    int(root.is_available),
+                    root.last_scanned_ms,
+                    root.device_id,
+                ),
+            )
+
+    def list_roots(self) -> list[LibraryRoot]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM library_roots ORDER BY root_path"
+            ).fetchall()
+        return [
+            LibraryRoot(
+                id=UUID(cast(str, row["id"])),
+                root_path=cast(str, row["root_path"]),
+                is_available=bool(cast(int, row["is_available"])),
+                last_scanned_ms=cast(int, row["last_scanned_ms"]),
+                device_id=cast(str | None, row["device_id"]),
+            )
+            for row in rows
+        ]
+
+    def set_root_availability(self, root_id: UUID, is_available: bool) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE library_roots SET is_available = ? WHERE id = ?",
+                (int(is_available), str(root_id)),
+            )
+
+    def get_by_path(self, file_path: str) -> IndexedImageRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM image_records WHERE file_path = ?", (file_path,)
+            ).fetchone()
+        if row is None:
+            return None
+        return self._record_from_row(row)
+
+    def get_by_id(self, image_id: UUID) -> IndexedImageRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM image_records WHERE id = ?", (str(image_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return self._record_from_row(row)
+
+    def get_cached_analysis(
+        self, sha256: str, vision_model_version: str
+    ) -> VisionAnalysisSuccess | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT analysis_json FROM analysis_cache
+                WHERE sha256 = ? AND vision_model_version = ?
+                """,
+                (sha256, vision_model_version),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return VISION_ADAPTER.validate_json(cast(str, row["analysis_json"]))
+        except ValidationError:
+            return None
+
+    def put_cached_analysis(self, sha256: str, analysis: VisionAnalysisSuccess) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO analysis_cache (sha256, vision_model_version, analysis_json)
+                VALUES (?, ?, ?)
+                ON CONFLICT(sha256, vision_model_version) DO UPDATE SET
+                    analysis_json = excluded.analysis_json
+                """,
+                (sha256, analysis.model_version, analysis.model_dump_json()),
+            )
+
+    def get_embedding(
+        self, sha256: str, embedding_model_version: str
+    ) -> EmbeddingRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT sha256, model_version, dimensions, vector_blob
+                FROM content_embeddings
+                WHERE sha256 = ? AND model_version = ?
+                """,
+                (sha256, embedding_model_version),
+            ).fetchone()
+        if row is None:
+            return None
+        dimensions = cast(int, row["dimensions"])
+        vector = np.frombuffer(cast(bytes, row["vector_blob"]), dtype=np.float32)
+        return EmbeddingRecord(
+            sha256=cast(str, row["sha256"]),
+            model_version=cast(str, row["model_version"]),
+            dimensions=dimensions,
+            vector=tuple(float(value) for value in vector),
+        )
+
+    def put_embedding(self, record: EmbeddingRecord) -> None:
+        vector_blob = np.asarray(record.vector, dtype=np.float32).tobytes()
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO content_embeddings (sha256, model_version, dimensions, vector_blob)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(sha256, model_version) DO UPDATE SET
+                    dimensions = excluded.dimensions,
+                    vector_blob = excluded.vector_blob
+                """,
+                (record.sha256, record.model_version, record.dimensions, vector_blob),
+            )
+
+    def upsert_record(self, record: IndexedImageRecord) -> None:
+        with self._lock, self._conn:
+            existing = self._conn.execute(
+                "SELECT id FROM image_records WHERE id = ? OR file_path = ?",
+                (str(record.id), record.file_path),
+            ).fetchall()
+            for row in existing:
+                self._delete_fts(cast(str, row["id"]))
+            self._conn.execute(
+                "DELETE FROM image_records WHERE id = ? OR file_path = ?",
+                (str(record.id), record.file_path),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO image_records (
+                    id, root_id, sha256, file_path, width, height, file_size_bytes,
+                    file_mtime_ms, brightness, temperature, color_json, analysis_json,
+                    metadata_tags_json, manual_tags_json, is_favorite, indexed_at_ms
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                self._record_values(record),
+            )
+            self._insert_fts(record)
+
+    def update_user_annotations(
+        self, image_id: UUID, manual_tags: tuple[str, ...], is_favorite: bool
+    ) -> IndexedImageRecord | None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                UPDATE image_records
+                SET manual_tags_json = ?, is_favorite = ?
+                WHERE id = ?
+                """,
+                (json.dumps(list(manual_tags)), int(is_favorite), str(image_id)),
+            )
+            row = self._conn.execute(
+                "SELECT * FROM image_records WHERE id = ?", (str(image_id),)
+            ).fetchone()
+            if row is None:
+                return None
+            record = self._record_from_row(row)
+            self._delete_fts(str(image_id))
+            self._insert_fts(record)
+            return record
+
+    def search_fts(
+        self, query: str, filters: GalleryFilters, limit: int, offset: int
+    ) -> list[SearchHit]:
+        match = self._fts_match(query)
+        if match is None or limit <= 0:
+            return []
+        filter_sql, filter_params = self._filter_sql(filters)
+        where = "images_fts MATCH ?"
+        if filter_sql:
+            where = f"{where} AND {filter_sql}"
+        params: list[object] = [match, *filter_params, limit, offset]
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT r.*, bm25(images_fts, 0.0, 10.0, 5.0, 4.0, 3.0, 1.0) AS rank_score
+                FROM images_fts
+                JOIN image_records r ON r.id = images_fts.image_id
+                WHERE {where}
+                ORDER BY rank_score ASC
+                LIMIT ? OFFSET ?
+                """,
+                params,
+            ).fetchall()
+        scores = [-float(cast(float, row["rank_score"])) for row in rows]
+        max_score = max(scores, default=0.0)
+        hits: list[SearchHit] = []
+        for row, score in zip(rows, scores, strict=True):
+            relevance = 0.0 if max_score <= 0.0 else min(1.0, score / max_score)
+            hits.append(
+                SearchHit(
+                    record=self._record_from_row(row),
+                    relevance_score=relevance,
+                    matched_source="fts5",
+                )
+            )
+        return hits
+
+    def search_vector(
+        self,
+        query_embedding: tuple[float, ...],
+        embedding_model_version: str,
+        filters: GalleryFilters,
+        limit: int,
+        offset: int,
+    ) -> list[VectorHit]:
+        if limit <= 0 or not query_embedding:
+            return []
+        query = np.asarray(query_embedding, dtype=np.float32)
+        query_norm = float(np.linalg.norm(query))
+        if query_norm == 0.0:
+            return []
+        filter_sql, filter_params = self._filter_sql(filters)
+        allowed_sql = "SELECT DISTINCT sha256 FROM image_records r"
+        if filter_sql:
+            allowed_sql = f"{allowed_sql} WHERE {filter_sql}"
+        with self._lock:
+            allowed_rows = self._conn.execute(allowed_sql, filter_params).fetchall()
+            allowed = {cast(str, row["sha256"]) for row in allowed_rows}
+            if not allowed:
+                return []
+            embedding_rows = self._conn.execute(
+                """
+                SELECT sha256, vector_blob FROM content_embeddings
+                WHERE model_version = ?
+                """,
+                (embedding_model_version,),
+            ).fetchall()
+        hits: list[VectorHit] = []
+        for row in embedding_rows:
+            sha256 = cast(str, row["sha256"])
+            if sha256 not in allowed:
+                continue
+            vector = np.frombuffer(cast(bytes, row["vector_blob"]), dtype=np.float32)
+            if vector.size != query.size:
+                continue
+            vector_norm = float(np.linalg.norm(vector))
+            if vector_norm == 0.0:
+                continue
+            cosine = float(np.dot(query, vector) / (query_norm * vector_norm))
+            score = max(0.0, min(1.0, (cosine + 1.0) / 2.0))
+            hits.append(VectorHit(sha256=sha256, score=score))
+        hits.sort(key=lambda hit: hit.score, reverse=True)
+        return hits[offset : offset + limit]
+
+    def get_records_by_sha256_list(
+        self, sha256_list: list[str], filters: GalleryFilters
+    ) -> list[IndexedImageRecord]:
+        if not sha256_list:
+            return []
+        placeholders = ",".join("?" for _ in sha256_list)
+        where = f"r.sha256 IN ({placeholders})"
+        filter_sql, filter_params = self._filter_sql(filters)
+        if filter_sql:
+            where = f"{where} AND {filter_sql}"
+        params: list[object] = [*sha256_list, *filter_params]
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT r.* FROM image_records r
+                WHERE {where}
+                ORDER BY r.indexed_at_ms DESC, r.file_path ASC
+                """,
+                params,
+            ).fetchall()
+        return [self._record_from_row(row) for row in rows]
+
+    def list_recent(
+        self, filters: GalleryFilters, limit: int, offset: int
+    ) -> list[IndexedImageRecord]:
+        if limit <= 0:
+            return []
+        filter_sql, filter_params = self._filter_sql(filters)
+        where = f"WHERE {filter_sql}" if filter_sql else ""
+        params: list[object] = [*filter_params, limit, offset]
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT * FROM image_records r
+                {where}
+                ORDER BY r.indexed_at_ms DESC, r.file_path ASC
+                LIMIT ? OFFSET ?
+                """,
+                params,
+            ).fetchall()
+        return [self._record_from_row(row) for row in rows]
+
+    def list_records_for_root(self, root_id: UUID) -> list[StoredPath]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, file_path FROM image_records
+                WHERE root_id = ?
+                ORDER BY file_path
+                """,
+                (str(root_id),),
+            ).fetchall()
+        return [
+            StoredPath(
+                image_id=UUID(cast(str, row["id"])),
+                file_path=cast(str, row["file_path"]),
+            )
+            for row in rows
+        ]
+
+    def delete_by_ids(self, ids: list[UUID]) -> int:
+        deleted = 0
+        with self._lock, self._conn:
+            for image_id in ids:
+                self._delete_fts(str(image_id))
+                cursor = self._conn.execute(
+                    "DELETE FROM image_records WHERE id = ?", (str(image_id),)
+                )
+                deleted += cursor.rowcount
+        return deleted
+
+    def _checkpoint_and_vacuum(self) -> None:
+        if self._db_path != ":memory:":
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._conn.execute("VACUUM")
+
+    def clear_records(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM images_fts")
+            self._conn.execute("DELETE FROM image_records")
+            self._conn.execute("DELETE FROM analysis_cache")
+            self._conn.execute("DELETE FROM content_embeddings")
+            self._conn.commit()
+            self._checkpoint_and_vacuum()
+
+    def wipe_all(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM images_fts")
+            self._conn.execute("DELETE FROM image_records")
+            self._conn.execute("DELETE FROM analysis_cache")
+            self._conn.execute("DELETE FROM content_embeddings")
+            self._conn.execute("DELETE FROM library_roots")
+            self._conn.commit()
+            self._checkpoint_and_vacuum()

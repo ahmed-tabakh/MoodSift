@@ -1,0 +1,24 @@
+{
+  "scene": {
+    "background": "red",
+    "style": "abstract"
+  },
+  "objects": [
+    {
+      "id": 1,
+      "name": "red background",
+      "bbox": [9, 1, 990, 997],
+      "score": 0.55,
+      "position": "entire image",
+      "description": {
+        "color": "red",
+        "pattern": "white dots"
+      }
+    }
+  ],
+  "regions": [],
+  "text": [],
+  "relations": [],
+  "events": [],
+  "reasoning": "lang: en | red background with white dots | red backgrounds with white dots are common abstract designs"
+}

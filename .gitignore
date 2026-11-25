@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+src/web_ui/static/app.js
+src/web_ui/static/app.css
+data/
+benchmark/images/
+benchmark/queries.json
+benchmark/results.json
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.DS_Store

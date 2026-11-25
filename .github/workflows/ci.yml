@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Upload static bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-bundle
+          path: |
+            src/web_ui/static/app.js
+            src/web_ui/static/app.css
+          if-no-files-found: error
+          retention-days: 1
+
+  python:
+    name: python-${{ matrix.os }}-${{ matrix.python }}
+    needs: frontend
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    env:
+      CACTUS_TELEMETRY: "0"
+      HF_HUB_OFFLINE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download static bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: static-bundle
+          path: src/web_ui/static
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: No comments
+        run: python scripts/check_no_comments.py
+      - name: Pytest
+        run: python -m pytest
+      - name: Ruff
+        run: python -m ruff check src tests scripts
+      - name: Mypy
+        run: python -m mypy --strict src

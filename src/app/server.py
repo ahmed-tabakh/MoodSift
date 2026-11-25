@@ -1,0 +1,247 @@
+import secrets
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.app.scan_runner import ScanRunner, ScanStatus
+from src.contracts.models import (
+    BrightnessLevel,
+    GalleryFilters,
+    IndexedImageRecord,
+    LibraryRoot,
+    PickerOutcome,
+    PickerUnavailableReason,
+    SearchPage,
+    TemperatureLevel,
+    UnavailablePick,
+)
+from src.contracts.ports import FolderPicker, SearchRepository, SearchService
+from src.model_store.provisioning import ModelProvisioner, ProvisioningStatus
+from src.thumbnails.cache import DEFAULT_DIMENSION, ThumbnailCache
+
+STATIC_DIR = Path(__file__).resolve().parents[1] / "web_ui" / "static"
+SESSION_COOKIE = "moodsift_session"
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data: blob:; "
+    "style-src 'self'; "
+    "script-src 'self'; "
+    "connect-src 'self'; "
+    "font-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'; "
+    "form-action 'none'"
+)
+TagName = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+@dataclass(frozen=True)
+class AppServices:
+    repository: SearchRepository
+    search: SearchService
+    scan_runner: ScanRunner
+    thumbnails: ThumbnailCache
+    provisioner: ModelProvisioner
+    picker: FolderPicker | None
+    open_parent: Callable[[Path], bool]
+
+
+class ScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class AnnotationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    manual_tags: tuple[TagName, ...] = ()
+    is_favorite: bool = False
+
+
+class ClearRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal[True]
+
+
+class ClearedResponse(BaseModel):
+    records_cleared: bool
+    thumbnails_removed: int
+
+
+def _origin_allowed(request: Request, allowed_hosts: frozenset[str]) -> bool:
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    parts = urlsplit(origin)
+    return parts.scheme == "http" and parts.netloc.lower() in allowed_hosts
+
+
+def _apply_security_headers(response: Response) -> None:
+    response.headers.setdefault("Content-Security-Policy", CSP)
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "geolocation=(), camera=(), microphone=()"
+    )
+
+
+def _filters(
+    favorites: bool,
+    brightness: BrightnessLevel | None,
+    temperature: TemperatureLevel | None,
+) -> GalleryFilters:
+    return GalleryFilters(
+        favorites_only=favorites,
+        brightness=brightness,
+        temperature=temperature,
+    )
+
+
+def create_app(
+    services: AppServices,
+    allowed_hosts: frozenset[str] = frozenset(
+        {"127.0.0.1:8000", "localhost:8000", "[::1]:8000"}
+    ),
+) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.session_token = secrets.token_urlsafe(32)
+    app.state.services = services
+    hosts = frozenset(host.lower() for host in allowed_hosts)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.middleware("http")
+    async def harden(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        host = request.headers.get("host", "").lower()
+        if host not in hosts:
+            return JSONResponse({"detail": "invalid host"}, status_code=400)
+        if request.method not in SAFE_METHODS:
+            if not _origin_allowed(request, hosts):
+                return JSONResponse({"detail": "invalid origin"}, status_code=403)
+            fetch_site = request.headers.get("sec-fetch-site")
+            if fetch_site is not None and fetch_site not in ("same-origin", "none"):
+                return JSONResponse(
+                    {"detail": "invalid fetch site"}, status_code=403
+                )
+        response = await call_next(request)
+        _apply_security_headers(response)
+        if request.cookies.get(SESSION_COOKIE) != app.state.session_token:
+            response.set_cookie(
+                SESSION_COOKIE,
+                app.state.session_token,
+                httponly=True,
+                samesite="strict",
+                path="/",
+            )
+        return response
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/provisioning", response_model=ProvisioningStatus)
+    def provisioning() -> ProvisioningStatus:
+        return services.provisioner.status()
+
+    @app.get("/api/roots", response_model=list[LibraryRoot])
+    def roots() -> list[LibraryRoot]:
+        return services.repository.list_roots()
+
+    @app.post("/api/roots/scan", response_model=ScanStatus)
+    def scan(request: ScanRequest) -> ScanStatus:
+        target = Path(request.path).expanduser()
+        if not target.is_dir():
+            raise HTTPException(status_code=400, detail="path is not a directory")
+        return services.scan_runner.start(target)
+
+    @app.get("/api/roots/scan", response_model=ScanStatus)
+    def scan_status() -> ScanStatus:
+        return services.scan_runner.status()
+
+    @app.post("/api/folders/pick", response_model=PickerOutcome)
+    async def pick_folder() -> PickerOutcome:
+        if services.picker is None:
+            return UnavailablePick(reason=PickerUnavailableReason.NO_DIALOG_TOOL)
+        return await services.picker.pick()
+
+    @app.get("/api/search", response_model=SearchPage)
+    def search(
+        q: str = "",
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        favorites: bool = False,
+        brightness: BrightnessLevel | None = None,
+        temperature: TemperatureLevel | None = None,
+    ) -> SearchPage:
+        return services.search.search(
+            q, _filters(favorites, brightness, temperature), limit, offset
+        )
+
+    @app.get("/api/images/{image_id}", response_model=IndexedImageRecord)
+    def image(image_id: UUID) -> IndexedImageRecord:
+        record = services.repository.get_by_id(image_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        return record
+
+    @app.get("/api/images/{image_id}/thumbnail")
+    def thumbnail(
+        image_id: UUID,
+        size: int = Query(default=DEFAULT_DIMENSION, ge=64, le=1024),
+    ) -> FileResponse:
+        record = services.repository.get_by_id(image_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        path = services.thumbnails.get_or_create(
+            Path(record.file_path), record.sha256, size
+        )
+        if path is None:
+            raise HTTPException(status_code=415, detail="thumbnail unavailable")
+        return FileResponse(
+            path,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    @app.post("/api/images/{image_id}/annotations", response_model=IndexedImageRecord)
+    def annotate(image_id: UUID, update: AnnotationUpdate) -> IndexedImageRecord:
+        record = services.repository.update_user_annotations(
+            image_id, update.manual_tags, update.is_favorite
+        )
+        if record is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        return record
+
+    @app.post("/api/images/{image_id}/open-folder")
+    def open_folder(image_id: UUID) -> dict[str, bool]:
+        record = services.repository.get_by_id(image_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        return {"opened": services.open_parent(Path(record.file_path))}
+
+    @app.post("/api/clear", response_model=ClearedResponse)
+    def clear(request: ClearRequest) -> ClearedResponse:
+        services.repository.clear_records()
+        removed = services.thumbnails.clear()
+        return ClearedResponse(records_cleared=True, thumbnails_removed=removed)
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    return app
