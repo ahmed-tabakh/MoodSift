@@ -43,12 +43,33 @@ def _apply_metadata_filters(conn: sqlite3.Connection) -> None:
     )
 
 
+def _apply_collections_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS collections (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            sha256_list TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS smart_albums (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            filter_json TEXT NOT NULL,
+            filter_version INTEGER NOT NULL DEFAULT 1,
+            created_at_ms INTEGER NOT NULL
+        );
+        """
+    )
+
+
 MIGRATIONS = (
     Migration(
         version=1,
         apply=lambda conn: _apply_sql_file(conn, "001_initial_schema.sql"),
     ),
     Migration(version=2, apply=_apply_metadata_filters),
+    Migration(version=3, apply=_apply_collections_tables),
 )
 
 

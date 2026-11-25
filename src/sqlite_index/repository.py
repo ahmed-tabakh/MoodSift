@@ -10,6 +10,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from src.color_extractor.buckets import classify_color
 from src.contracts.models import (
+    Collection,
     ColorBucket,
     ColorProfile,
     ColorResult,
@@ -21,6 +22,7 @@ from src.contracts.models import (
     ResolutionClass,
     SceneTag,
     SearchHit,
+    SmartAlbum,
     StoredAnalysis,
     StoredPath,
     VectorHit,
@@ -555,6 +557,208 @@ class SqliteSearchRepository:
                 )
                 deleted += cursor.rowcount
         return deleted
+
+    def create_collection(self, name: str, sha256_list: list[str]) -> Collection:
+        import time
+        from uuid import uuid4
+
+        collection = Collection(
+            id=uuid4(),
+            name=name,
+            sha256_list=tuple(sha256_list),
+            created_at_ms=int(time.time() * 1000),
+        )
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO collections "
+                "(id, name, sha256_list, created_at_ms) VALUES (?, ?, ?, ?)",
+                (
+                    str(collection.id),
+                    collection.name,
+                    json.dumps(list(collection.sha256_list)),
+                    collection.created_at_ms,
+                ),
+            )
+        return collection
+
+    def list_collections(self) -> list[Collection]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM collections ORDER BY created_at_ms DESC"
+            ).fetchall()
+        return [
+            Collection(
+                id=UUID(cast(str, row["id"])),
+                name=cast(str, row["name"]),
+                sha256_list=tuple(json.loads(cast(str, row["sha256_list"]))),
+                created_at_ms=cast(int, row["created_at_ms"]),
+            )
+            for row in rows
+        ]
+
+    def get_collection(self, collection_id: UUID) -> Collection | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM collections WHERE id = ?", (str(collection_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return Collection(
+            id=UUID(cast(str, row["id"])),
+            name=cast(str, row["name"]),
+            sha256_list=tuple(json.loads(cast(str, row["sha256_list"]))),
+            created_at_ms=cast(int, row["created_at_ms"]),
+        )
+
+    def rename_collection(self, collection_id: UUID, name: str) -> Collection | None:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE collections SET name = ? WHERE id = ?", (name, str(collection_id))
+            )
+            if cursor.rowcount == 0:
+                return None
+            row = self._conn.execute(
+                "SELECT * FROM collections WHERE id = ?", (str(collection_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return Collection(
+            id=UUID(cast(str, row["id"])),
+            name=cast(str, row["name"]),
+            sha256_list=tuple(json.loads(cast(str, row["sha256_list"]))),
+            created_at_ms=cast(int, row["created_at_ms"]),
+        )
+
+    def delete_collection(self, collection_id: UUID) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM collections WHERE id = ?", (str(collection_id),)
+            )
+            return cursor.rowcount > 0
+
+    def add_to_collection(self, collection_id: UUID, sha256: str) -> bool:
+        collection = self.get_collection(collection_id)
+        if collection is None or sha256 in collection.sha256_list:
+            return False
+        new_list = list(collection.sha256_list) + [sha256]
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE collections SET sha256_list = ? WHERE id = ?",
+                (json.dumps(new_list), str(collection_id)),
+            )
+        return True
+
+    def remove_from_collection(self, collection_id: UUID, sha256: str) -> bool:
+        collection = self.get_collection(collection_id)
+        if collection is None or sha256 not in collection.sha256_list:
+            return False
+        new_list = [s for s in collection.sha256_list if s != sha256]
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE collections SET sha256_list = ? WHERE id = ?",
+                (json.dumps(new_list), str(collection_id)),
+            )
+        return True
+
+    def collection_items(self, collection_id: UUID) -> list[str]:
+        collection = self.get_collection(collection_id)
+        if collection is None:
+            return []
+        return list(collection.sha256_list)
+
+    def create_smart_album(self, name: str, filters_json: str) -> SmartAlbum:
+        import time
+        from uuid import uuid4
+
+        album = SmartAlbum(
+            id=uuid4(),
+            name=name,
+            filter_json=filters_json,
+            filter_version=1,
+            created_at_ms=int(time.time() * 1000),
+        )
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO smart_albums "
+                "(id, name, filter_json, filter_version, created_at_ms) VALUES (?, ?, ?, ?, ?)",
+                (
+                    str(album.id),
+                    album.name,
+                    album.filter_json,
+                    album.filter_version,
+                    album.created_at_ms,
+                ),
+            )
+        return album
+
+    def list_smart_albums(self) -> list[SmartAlbum]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM smart_albums ORDER BY created_at_ms DESC"
+            ).fetchall()
+        return [
+            SmartAlbum(
+                id=UUID(cast(str, row["id"])),
+                name=cast(str, row["name"]),
+                filter_json=cast(str, row["filter_json"]),
+                filter_version=cast(int, row["filter_version"]),
+                created_at_ms=cast(int, row["created_at_ms"]),
+            )
+            for row in rows
+        ]
+
+    def get_smart_album(self, album_id: UUID) -> SmartAlbum | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM smart_albums WHERE id = ?", (str(album_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return SmartAlbum(
+            id=UUID(cast(str, row["id"])),
+            name=cast(str, row["name"]),
+            filter_json=cast(str, row["filter_json"]),
+            filter_version=cast(int, row["filter_version"]),
+            created_at_ms=cast(int, row["created_at_ms"]),
+        )
+
+    def rename_smart_album(self, album_id: UUID, name: str) -> SmartAlbum | None:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE smart_albums SET name = ? WHERE id = ?", (name, str(album_id))
+            )
+            if cursor.rowcount == 0:
+                return None
+            row = self._conn.execute(
+                "SELECT * FROM smart_albums WHERE id = ?", (str(album_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return SmartAlbum(
+            id=UUID(cast(str, row["id"])),
+            name=cast(str, row["name"]),
+            filter_json=cast(str, row["filter_json"]),
+            filter_version=cast(int, row["filter_version"]),
+            created_at_ms=cast(int, row["created_at_ms"]),
+        )
+
+    def delete_smart_album(self, album_id: UUID) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM smart_albums WHERE id = ?", (str(album_id),)
+            )
+            return cursor.rowcount > 0
+
+    def items_for_smart_album(self, album_id: UUID) -> list[str]:
+        album = self.get_smart_album(album_id)
+        if album is None:
+            return []
+        from pydantic import TypeAdapter
+
+        FILTER_ADAPTER = TypeAdapter(GalleryFilters)
+        filters = FILTER_ADAPTER.validate_json(album.filter_json)
+        records = self.list_recent(filters, 10000, 0)
+        return [record.sha256 for record in records]
 
     def _checkpoint_and_vacuum(self) -> None:
         if self._db_path != ":memory:":

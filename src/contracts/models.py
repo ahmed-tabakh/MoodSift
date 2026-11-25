@@ -330,3 +330,31 @@ class VectorHit(Contract):
 class StoredPath(Contract):
     image_id: UUID
     file_path: str = Field(min_length=1)
+
+
+class Collection(Contract):
+    id: UUID
+    name: str = Field(min_length=1, max_length=128)
+    sha256_list: tuple[str, ...] = Field(default_factory=tuple)
+    created_at_ms: int = Field(gt=0)
+
+
+class SmartAlbum(Contract):
+    id: UUID
+    name: str = Field(min_length=1, max_length=128)
+    filter_json: str = Field(min_length=1)
+    filter_version: int = 1
+    created_at_ms: int = Field(gt=0)
+
+
+class ExportStatus(StrEnum):
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class ExportReport(Contract):
+    status: ExportStatus
+    total: int = Field(ge=0)
+    copied: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    errors: dict[str, str] = Field(default_factory=dict)
