@@ -2,6 +2,26 @@ export type Brightness = "dark" | "medium" | "bright";
 export type Temperature = "warm" | "neutral" | "cool";
 export type Saturation = "muted" | "balanced" | "vibrant";
 
+export type Orientation = "ultrawide" | "landscape" | "square" | "portrait";
+export type ResolutionClass = "4k_plus" | "2k" | "1080p" | "below_1080p";
+export type ColorBucket =
+  | "black"
+  | "white"
+  | "gray"
+  | "red"
+  | "orange"
+  | "yellow"
+  | "lime"
+  | "green"
+  | "teal"
+  | "cyan"
+  | "blue"
+  | "indigo"
+  | "violet"
+  | "magenta"
+  | "pink"
+  | "unknown";
+
 export interface SceneTag {
   tag: string;
   score: number;
@@ -119,6 +139,9 @@ export interface SearchRequest {
   favorites: boolean;
   brightness: Brightness | "any";
   temperature: Temperature | "any";
+  orientation: Orientation | "any";
+  resolution_class: ResolutionClass | "any";
+  color_bucket: ColorBucket | "any";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

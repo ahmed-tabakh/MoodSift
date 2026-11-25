@@ -1,9 +1,12 @@
 import type {
   Brightness,
+  ColorBucket,
   ImageRecord,
   LibraryRoot,
+  Orientation,
   PickerUnavailableReason,
   ProvisioningStatus,
+  ResolutionClass,
   ScanStatus,
   Temperature,
 } from "./api_client";
@@ -28,6 +31,9 @@ const PROVISIONING_POLL_MS = 4000;
 
 type BrightnessFilter = Brightness | "any";
 type TemperatureFilter = Temperature | "any";
+type OrientationFilter = Orientation | "any";
+type ResolutionFilter = ResolutionClass | "any";
+type ColorBucketFilter = ColorBucket | "any";
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -59,6 +65,22 @@ function temperatureFilter(value: string): TemperatureFilter {
   return value === "warm" || value === "cool" ? value : "any";
 }
 
+function orientationFilter(value: string): OrientationFilter {
+  return value === "ultrawide" || value === "landscape" || value === "square" || value === "portrait" ? value : "any";
+}
+
+function resolutionFilter(value: string): ResolutionFilter {
+  return value === "4k_plus" || value === "2k" || value === "1080p" || value === "below_1080p" ? value : "any";
+}
+
+function colorBucketFilter(value: string): ColorBucketFilter {
+  const buckets: ColorBucket[] = [
+    "black", "white", "gray", "red", "orange", "yellow", "lime",
+    "green", "teal", "cyan", "blue", "indigo", "violet", "magenta", "pink", "unknown"
+  ];
+  return buckets.includes(value as ColorBucket) ? (value as ColorBucketFilter) : "any";
+}
+
 function messageFor(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
@@ -81,6 +103,9 @@ class MoodSiftApp {
   private query = "";
   private brightness: BrightnessFilter = "any";
   private temperature: TemperatureFilter = "any";
+  private orientation: OrientationFilter = "any";
+  private resolution: ResolutionFilter = "any";
+  private colorBucket: ColorBucketFilter = "any";
   private favorites = false;
   private offset = 0;
   private hasMore = true;
@@ -96,6 +121,9 @@ class MoodSiftApp {
   private readonly favoritesInput: HTMLInputElement;
   private readonly brightnessSelect: HTMLSelectElement;
   private readonly temperatureSelect: HTMLSelectElement;
+  private readonly orientationSelect: HTMLSelectElement;
+  private readonly resolutionSelect: HTMLSelectElement;
+  private readonly colorBucketSelect: HTMLSelectElement;
   private readonly statusLine: HTMLElement;
   private readonly moreButton: HTMLButtonElement;
   private readonly provisioningBadge: HTMLElement;
@@ -142,6 +170,48 @@ class MoodSiftApp {
       option("cool", "Cool"),
     );
 
+    this.orientationSelect = element("select", "select");
+    this.orientationSelect.setAttribute("aria-label", "Orientation filter");
+    this.orientationSelect.append(
+      option("any", "Any orientation"),
+      option("ultrawide", "Ultrawide"),
+      option("landscape", "Landscape"),
+      option("square", "Square"),
+      option("portrait", "Portrait"),
+    );
+
+    this.resolutionSelect = element("select", "select");
+    this.resolutionSelect.setAttribute("aria-label", "Resolution filter");
+    this.resolutionSelect.append(
+      option("any", "Any resolution"),
+      option("4k_plus", "4K+"),
+      option("2k", "2K"),
+      option("1080p", "1080p"),
+      option("below_1080p", "Below 1080p"),
+    );
+
+    this.colorBucketSelect = element("select", "select");
+    this.colorBucketSelect.setAttribute("aria-label", "Color filter");
+    this.colorBucketSelect.append(
+      option("any", "Any color"),
+      option("black", "Black"),
+      option("white", "White"),
+      option("gray", "Gray"),
+      option("red", "Red"),
+      option("orange", "Orange"),
+      option("yellow", "Yellow"),
+      option("lime", "Lime"),
+      option("green", "Green"),
+      option("teal", "Teal"),
+      option("cyan", "Cyan"),
+      option("blue", "Blue"),
+      option("indigo", "Indigo"),
+      option("violet", "Violet"),
+      option("magenta", "Magenta"),
+      option("pink", "Pink"),
+      option("unknown", "Unknown"),
+    );
+
     const foldersButton = element("button", "button", "Folders");
     foldersButton.type = "button";
     const clearButton = element("button", "button danger", "Clear index");
@@ -150,6 +220,9 @@ class MoodSiftApp {
       favoriteLabel,
       this.brightnessSelect,
       this.temperatureSelect,
+      this.orientationSelect,
+      this.resolutionSelect,
+      this.colorBucketSelect,
       foldersButton,
       clearButton,
     );
@@ -227,6 +300,18 @@ class MoodSiftApp {
       this.temperature = temperatureFilter(this.temperatureSelect.value);
       void this.reload();
     });
+    this.orientationSelect.addEventListener("change", () => {
+      this.orientation = orientationFilter(this.orientationSelect.value);
+      void this.reload();
+    });
+    this.resolutionSelect.addEventListener("change", () => {
+      this.resolution = resolutionFilter(this.resolutionSelect.value);
+      void this.reload();
+    });
+    this.colorBucketSelect.addEventListener("change", () => {
+      this.colorBucket = colorBucketFilter(this.colorBucketSelect.value);
+      void this.reload();
+    });
     foldersButton.addEventListener("click", () => {
       this.folderPanel.hidden = !this.folderPanel.hidden;
       if (!this.folderPanel.hidden) {
@@ -290,6 +375,9 @@ class MoodSiftApp {
           favorites: this.favorites,
           brightness: this.brightness,
           temperature: this.temperature,
+          orientation: this.orientation,
+          resolution_class: this.resolution,
+          color_bucket: this.colorBucket,
         },
         controller.signal,
       );
