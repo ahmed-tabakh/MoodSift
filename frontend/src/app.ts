@@ -7,7 +7,6 @@ import type {
   Temperature,
 } from "./api_client";
 import {
-  clearIndex,
   deleteRoot,
   listRoots,
   openImage,
@@ -24,9 +23,24 @@ import "./styles.css";
 const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 48;
 const SCAN_POLL_MS = 750;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 type BrightnessFilter = Brightness | "any";
 type TemperatureFilter = Temperature | "any";
+
+const BRIGHTNESS_OPTIONS: ReadonlyArray<{ value: BrightnessFilter; label: string }> = [
+  { value: "any", label: "All" },
+  { value: "dark", label: "Dark" },
+  { value: "medium", label: "Medium" },
+  { value: "bright", label: "Bright" },
+];
+
+const TEMPERATURE_OPTIONS: ReadonlyArray<{ value: TemperatureFilter; label: string }> = [
+  { value: "any", label: "All" },
+  { value: "cool", label: "Cool" },
+  { value: "neutral", label: "Neutral" },
+  { value: "warm", label: "Warm" },
+];
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -43,19 +57,52 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function option(value: string, label: string): HTMLOptionElement {
-  const item = document.createElement("option");
-  item.value = value;
-  item.textContent = label;
-  return item;
+function svgNode<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string>,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    node.setAttribute(key, value);
+  }
+  return node;
 }
 
-function brightnessFilter(value: string): BrightnessFilter {
-  return value === "dark" || value === "medium" || value === "bright" ? value : "any";
+function buildLogoSvg(): SVGSVGElement {
+  const svg = svgNode("svg", {
+    viewBox: "0 0 24 24",
+    width: "18",
+    height: "18",
+    fill: "none",
+    "aria-hidden": "true",
+  });
+  svg.append(
+    svgNode("rect", { x: "2", y: "2", width: "8.5", height: "8.5", rx: "2", fill: "#60a5fa" }),
+    svgNode("rect", { x: "13.5", y: "2", width: "8.5", height: "8.5", rx: "2", fill: "#60a5fa" }),
+    svgNode("rect", { x: "2", y: "13.5", width: "8.5", height: "8.5", rx: "2", fill: "#3b82f6" }),
+    svgNode("rect", { x: "13.5", y: "13.5", width: "8.5", height: "8.5", rx: "2", fill: "#3b82f6" }),
+  );
+  return svg;
 }
 
-function temperatureFilter(value: string): TemperatureFilter {
-  return value === "warm" || value === "neutral" || value === "cool" ? value : "any";
+function buildSearchSvg(): SVGSVGElement {
+  const svg = svgNode("svg", {
+    viewBox: "0 0 24 24",
+    width: "16",
+    height: "16",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+    class: "search-icon",
+  });
+  svg.append(
+    svgNode("circle", { cx: "11", cy: "11", r: "7" }),
+    svgNode("line", { x1: "20", y1: "20", x2: "16.65", y2: "16.65" }),
+  );
+  return svg;
 }
 
 function messageFor(error: unknown): string {
@@ -105,9 +152,9 @@ class MoodSiftApp {
   private readonly galleryStage: HTMLElement;
   private readonly gallery: HTMLElement;
   private readonly searchInput: HTMLInputElement;
-  private readonly favoritesInput: HTMLInputElement;
-  private readonly brightnessSelect: HTMLSelectElement;
-  private readonly temperatureSelect: HTMLSelectElement;
+  private readonly favoritesButton: HTMLButtonElement;
+  private readonly brightnessButtons = new Map<BrightnessFilter, HTMLButtonElement>();
+  private readonly temperatureButtons = new Map<TemperatureFilter, HTMLButtonElement>();
   private readonly statusLine: HTMLElement;
   private readonly folderPanel: HTMLElement;
   private readonly folderPath: HTMLInputElement;
@@ -116,127 +163,127 @@ class MoodSiftApp {
   private readonly allRootsItem: HTMLElement;
 
   constructor(root: HTMLElement) {
-    const header = element("header", "terminal-header");
-    const brandRow = element("div", "brand-row");
-    const title = element("h1", "brand", "MoodSift");
-    brandRow.append(title);
-    header.append(brandRow);
+    this.folderPanel = element("aside", "folder-panel");
 
-    this.searchInput = element("input", "search-input");
-    this.searchInput.type = "search";
-    this.searchInput.placeholder = "Describe a scene, object, color, or mood";
-    this.searchInput.setAttribute("aria-label", "Search images");
-    header.append(this.searchInput);
-
-    const controls = element("div", "toolbar");
-    const favoriteLabel = element("label", "toggle");
-    this.favoritesInput = element("input");
-    this.favoritesInput.type = "checkbox";
-    favoriteLabel.append(this.favoritesInput, document.createTextNode(" Favorites"));
-
-    this.brightnessSelect = element("select", "select");
-    this.brightnessSelect.setAttribute("aria-label", "Brightness filter");
-    this.brightnessSelect.append(
-      option("any", "Any brightness"),
-      option("dark", "Dark"),
-      option("medium", "Medium"),
-      option("bright", "Bright"),
-    );
-
-    this.temperatureSelect = element("select", "select");
-    this.temperatureSelect.setAttribute("aria-label", "Temperature filter");
-    this.temperatureSelect.append(
-      option("any", "Any temperature"),
-      option("warm", "Warm"),
-      option("neutral", "Neutral"),
-      option("cool", "Cool"),
-    );
-
-    controls.append(
-      favoriteLabel,
-      this.brightnessSelect,
-      this.temperatureSelect,
-    );
-    header.append(controls);
-
-    this.folderPanel = element("section", "folder-panel");
+    const sidebarBrand = element("div", "sidebar-brand");
     const logoContainer = element("div", "sidebar-logo");
-    const logoSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    logoSvg.setAttribute("viewBox", "0 0 24 24");
-    logoSvg.setAttribute("width", "28");
-    logoSvg.setAttribute("height", "28");
-    logoSvg.setAttribute("fill", "none");
-    logoSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    const rect1 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect1.setAttribute("x", "2");
-    rect1.setAttribute("y", "2");
-    rect1.setAttribute("width", "8");
-    rect1.setAttribute("height", "8");
-    rect1.setAttribute("rx", "1.5");
-    rect1.setAttribute("fill", "#60a5fa");
-    rect1.setAttribute("opacity", "0.9");
-    const rect2 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect2.setAttribute("x", "14");
-    rect2.setAttribute("y", "2");
-    rect2.setAttribute("width", "8");
-    rect2.setAttribute("height", "8");
-    rect2.setAttribute("rx", "1.5");
-    rect2.setAttribute("fill", "#60a5fa");
-    rect2.setAttribute("opacity", "0.9");
-    const rect3 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect3.setAttribute("x", "2");
-    rect3.setAttribute("y", "14");
-    rect3.setAttribute("width", "8");
-    rect3.setAttribute("height", "8");
-    rect3.setAttribute("rx", "1.5");
-    rect3.setAttribute("fill", "#3b82f6");
-    rect3.setAttribute("opacity", "0.9");
-    const rect4 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect4.setAttribute("x", "14");
-    rect4.setAttribute("y", "14");
-    rect4.setAttribute("width", "8");
-    rect4.setAttribute("height", "8");
-    rect4.setAttribute("rx", "1.5");
-    rect4.setAttribute("fill", "#3b82f6");
-    rect4.setAttribute("opacity", "0.9");
-    logoSvg.append(rect1, rect2, rect3, rect4);
+    const logoBadge = element("span", "logo-mark");
+    logoBadge.append(buildLogoSvg());
     const logoText = element("span", "logo-text", "MOODSIFT");
-    logoContainer.append(logoSvg, logoText);
-    this.folderPanel.append(logoContainer);
+    logoContainer.append(logoBadge, logoText);
+    const localPill = element("span", "local-badge", "LOCAL");
+    sidebarBrand.append(logoContainer, localPill);
 
-    const folderTitle = element("h2", "panel-title", "Library folders");
-    const folderRow = element("div", "folder-row");
+    const addSection = element("div", "sidebar-section");
+    const addTitle = element("h2", "panel-title", "Add folder");
     this.folderPath = element("input", "folder-input");
     this.folderPath.type = "text";
     this.folderPath.placeholder = "/path/to/your/images";
     this.folderPath.setAttribute("aria-label", "Folder path");
+
+    const folderActions = element("div", "folder-actions");
     const browseButton = element("button", "button", "Browse…");
     browseButton.type = "button";
     const scanButton = element("button", "button primary", "Scan folder");
     scanButton.type = "button";
-    folderRow.append(this.folderPath, browseButton, scanButton);
-    this.scanStatus = element("p", "status-line", "");
+    folderActions.append(browseButton, scanButton);
+
+    this.scanStatus = element("p", "status-line scan-status", "");
+    addSection.append(addTitle, this.folderPath, folderActions, this.scanStatus);
+
+    const librarySection = element("div", "sidebar-section library-section");
+    const folderTitle = element("h2", "panel-title", "Library folders");
     this.rootsList = element("ul", "roots-list");
     this.allRootsItem = element("li", "root-item all");
     this.allRootsItem.append(
-      element("span", "root-name", "All"),
+      element("span", "root-name", "All Photographs"),
       element("span", "root-count", ""),
     );
     this.allRootsItem.addEventListener("click", () => this.selectRoot(null));
     this.rootsList.append(this.allRootsItem);
-    this.folderPanel.append(folderTitle, folderRow, this.scanStatus, this.rootsList);
+    librarySection.append(folderTitle, this.rootsList);
 
-    this.gallery = element("section", "gallery");
-    this.gallery.setAttribute("aria-live", "polite");
+    this.folderPanel.append(sidebarBrand, addSection, librarySection);
 
-    this.sentinelEl = element("div", "sentinel");
-    this.gallery.append(this.sentinelEl);
+    const mainArea = element("div", "main-area");
+    const header = element("header", "terminal-header");
+
+    const searchWrap = element("div", "search-wrap");
+    this.searchInput = element("input", "search-input");
+    this.searchInput.type = "search";
+    this.searchInput.placeholder = "Describe a scene, object, color, or mood…";
+    this.searchInput.setAttribute("aria-label", "Search images");
+    searchWrap.append(buildSearchSvg(), this.searchInput);
+    header.append(searchWrap);
+
+    const controls = element("div", "toolbar");
+
+    this.favoritesButton = element("button", "filter-pill favorite-pill");
+    this.favoritesButton.type = "button";
+    this.favoritesButton.setAttribute("aria-pressed", "false");
+    const starGlyph = element("span", "pill-star", "★");
+    starGlyph.setAttribute("aria-hidden", "true");
+    this.favoritesButton.append(starGlyph, document.createTextNode("Favorites"));
+
+    const brightnessGroup = element("div", "filter-group");
+    brightnessGroup.setAttribute("role", "group");
+    brightnessGroup.setAttribute("aria-label", "Brightness filter");
+    brightnessGroup.append(element("span", "filter-label", "Luma"));
+    for (const item of BRIGHTNESS_OPTIONS) {
+      const btn = element("button", "segment-pill", item.label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", item.value === this.brightness ? "true" : "false");
+      if (item.value === this.brightness) {
+        btn.classList.add("active");
+      }
+      btn.addEventListener("click", () => {
+        if (this.brightness === item.value) {
+          return;
+        }
+        this.brightness = item.value;
+        this.syncFilterPills();
+        void this.reload();
+      });
+      this.brightnessButtons.set(item.value, btn);
+      brightnessGroup.append(btn);
+    }
+
+    const temperatureGroup = element("div", "filter-group");
+    temperatureGroup.setAttribute("role", "group");
+    temperatureGroup.setAttribute("aria-label", "Temperature filter");
+    temperatureGroup.append(element("span", "filter-label", "Temp"));
+    for (const item of TEMPERATURE_OPTIONS) {
+      const btn = element("button", "segment-pill", item.label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", item.value === this.temperature ? "true" : "false");
+      if (item.value === this.temperature) {
+        btn.classList.add("active");
+      }
+      btn.addEventListener("click", () => {
+        if (this.temperature === item.value) {
+          return;
+        }
+        this.temperature = item.value;
+        this.syncFilterPills();
+        void this.reload();
+      });
+      this.temperatureButtons.set(item.value, btn);
+      temperatureGroup.append(btn);
+    }
+
+    controls.append(this.favoritesButton, brightnessGroup, temperatureGroup);
+    header.append(controls);
 
     this.galleryStage = element("div", "gallery-stage");
+    this.gallery = element("section", "gallery");
+    this.gallery.setAttribute("aria-live", "polite");
     this.statusLine = element("p", "status-line gallery-status", "");
-    this.galleryStage.append(this.gallery, this.statusLine);
+    this.sentinelEl = element("div", "sentinel");
 
-    root.replaceChildren(header, this.folderPanel, this.galleryStage);
+    this.galleryStage.append(this.gallery, this.statusLine, this.sentinelEl);
+    mainArea.append(header, this.galleryStage);
+
+    root.replaceChildren(this.folderPanel, mainArea);
 
     this.galleryView = new GalleryView(this.gallery, {
       onFavorite: (record, favorite) => {
@@ -269,16 +316,9 @@ class MoodSiftApp {
       this.query = this.searchInput.value;
       this.scheduleSearch();
     });
-    this.favoritesInput.addEventListener("change", () => {
-      this.favorites = this.favoritesInput.checked;
-      void this.reload();
-    });
-    this.brightnessSelect.addEventListener("change", () => {
-      this.brightness = brightnessFilter(this.brightnessSelect.value);
-      void this.reload();
-    });
-    this.temperatureSelect.addEventListener("change", () => {
-      this.temperature = temperatureFilter(this.temperatureSelect.value);
+    this.favoritesButton.addEventListener("click", () => {
+      this.favorites = !this.favorites;
+      this.syncFilterPills();
       void this.reload();
     });
     browseButton.addEventListener("click", () => {
@@ -292,6 +332,23 @@ class MoodSiftApp {
 
     void this.reload();
     void this.refreshRoots();
+  }
+
+  private syncFilterPills(): void {
+    this.favoritesButton.classList.toggle("active", this.favorites);
+    this.favoritesButton.setAttribute("aria-pressed", this.favorites ? "true" : "false");
+
+    for (const [value, btn] of this.brightnessButtons.entries()) {
+      const active = value === this.brightness;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+
+    for (const [value, btn] of this.temperatureButtons.entries()) {
+      const active = value === this.temperature;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
   }
 
   private setupSentinelObserver(): void {
@@ -327,22 +384,17 @@ class MoodSiftApp {
     this.offset = 0;
     this.hasMore = true;
     this.galleryView.clear();
+    if (this.sentinelObserver && this.sentinelEl) {
+      this.sentinelObserver.observe(this.sentinelEl);
+    }
     this.requestSeq++;
-    this.setGalleryLoading(true, "Loading images…");
+    this.statusLine.textContent = "";
+    this.setGalleryLoading(true);
     await this.loadPage(this.requestSeq);
   }
 
-  private setGalleryLoading(isLoading: boolean, message?: string): void {
-    if (isLoading) {
-      this.galleryStage.classList.add("loading");
-      this.statusLine.textContent = message ?? "Loading…";
-    } else {
-      this.galleryStage.classList.remove("loading");
-      if (this.offset === 0) {
-        this.statusLine.textContent =
-          this.query.length > 0 ? "No matches." : "No images indexed yet.";
-      }
-    }
+  private setGalleryLoading(isLoading: boolean): void {
+    this.galleryStage.classList.toggle("loading", isLoading);
   }
 
   private async loadPage(seq: number): Promise<void> {
@@ -351,7 +403,7 @@ class MoodSiftApp {
     }
     this.loading = true;
     if (this.offset === 0) {
-      this.setGalleryLoading(true, "Loading images…");
+      this.setGalleryLoading(true);
     }
     this.controller?.abort();
     const controller = new AbortController();
@@ -382,6 +434,8 @@ class MoodSiftApp {
       if (this.offset === 0) {
         this.statusLine.textContent =
           this.query.length > 0 ? "No matches." : "No images indexed yet.";
+      } else {
+        this.statusLine.textContent = "";
       }
       if (!this.hasMore && this.sentinelObserver && this.sentinelEl) {
         this.sentinelObserver.unobserve(this.sentinelEl);
@@ -407,7 +461,7 @@ class MoodSiftApp {
     try {
       const updated = await updateAnnotations(record.id, manualTags, favorite);
       this.galleryView.update(updated);
-      this.statusLine.textContent = "Saved.";
+      this.statusLine.textContent = "";
     } catch (error) {
       this.statusLine.textContent = messageFor(error);
     }
@@ -415,9 +469,9 @@ class MoodSiftApp {
 
   private async openImage(record: ImageRecord): Promise<void> {
     const opened = await openImage(record.id).catch(() => false);
-    this.statusLine.textContent = opened
-      ? "Opened the image."
-      : "Could not open the image.";
+    if (!opened) {
+      this.scanStatus.textContent = "Could not open the image.";
+    }
   }
 
   private async refreshRoots(): Promise<void> {
@@ -434,7 +488,7 @@ class MoodSiftApp {
     const total = roots.reduce((sum, r) => sum + r.image_count, 0);
     const countEl = this.allRootsItem.querySelector(".root-count");
     if (countEl) {
-      countEl.textContent = total > 0 ? ` (${total})` : "";
+      countEl.textContent = total > 0 ? String(total) : "";
     }
   }
 
@@ -453,8 +507,14 @@ class MoodSiftApp {
 
       const nameEl = element("span", "root-name", folderName(root.root_path));
       nameEl.title = root.root_path;
-      const countEl = element("span", "root-count", root.image_count > 0 ? ` (${root.image_count})` : "");
-      const openBtn = element("button", "button small", "Open");
+      const countEl = element(
+        "span",
+        "root-count",
+        root.image_count > 0 ? String(root.image_count) : "",
+      );
+
+      const actions = element("div", "root-actions");
+      const openBtn = element("button", "button small root-action", "Open");
       openBtn.type = "button";
       openBtn.disabled = !root.is_available;
       openBtn.addEventListener("click", (e) => {
@@ -462,7 +522,7 @@ class MoodSiftApp {
         void this.openRoot(root.id);
       });
 
-      const removeBtn = element("button", "button small danger", "×");
+      const removeBtn = element("button", "button small danger root-action", "×");
       removeBtn.type = "button";
       removeBtn.setAttribute("aria-label", `Remove folder ${folderName(root.root_path)}`);
       removeBtn.addEventListener("click", (e) => {
@@ -472,10 +532,12 @@ class MoodSiftApp {
 
       if (!root.is_available) {
         const state = element("span", "root-state missing", "offline");
-        item.append(nameEl, countEl, state, openBtn);
+        actions.append(state, openBtn, removeBtn);
       } else {
-        item.append(nameEl, countEl, openBtn, removeBtn);
+        actions.append(openBtn, removeBtn);
       }
+
+      item.append(nameEl, countEl, actions);
 
       item.addEventListener("click", () => {
         this.selectRoot(root.id, true);
@@ -506,6 +568,7 @@ class MoodSiftApp {
     }
     if (this.autoScannedRoots.has(rootId)) {
       this.isUserSelection = false;
+      await this.reload();
       return;
     }
     if (this.isScanning) {
@@ -518,7 +581,7 @@ class MoodSiftApp {
       if (root && root.is_available && root.image_count === 0) {
         this.isScanning = true;
         this.scanningRootId = rootId;
-        this.setGalleryLoading(true, "Scanning folder…");
+        this.setGalleryLoading(true);
         this.folderPath.value = root.root_path;
         await this.scan(root.root_path);
         this.autoScannedRoots.add(rootId);
@@ -540,17 +603,17 @@ class MoodSiftApp {
   private updateSelection(): void {
     const items = this.rootsList.querySelectorAll("li.root-item");
     items.forEach((item) => {
-      const element = item as HTMLElement;
-      const id = element.dataset.rootId;
+      const node = item as HTMLElement;
+      const id = node.dataset.rootId;
       if (id === this.selectedRoot) {
-        element.classList.add("selected");
+        node.classList.add("selected");
       } else {
-        element.classList.remove("selected");
+        node.classList.remove("selected");
       }
       if (this.scanningRootId === id) {
-        element.classList.add("disabled");
+        node.classList.add("disabled");
       } else {
-        element.classList.remove("disabled");
+        node.classList.remove("disabled");
       }
     });
     if (this.selectedRoot === null) {
@@ -585,6 +648,7 @@ class MoodSiftApp {
       return;
     }
     try {
+      this.setGalleryLoading(true);
       const status = await startScan(target);
       this.renderScanStatus(status);
       if (status.state === "running") {
@@ -627,6 +691,7 @@ class MoodSiftApp {
         const matched = roots.find((r) => r.root_path === status.root_path);
         if (matched) {
           this.selectRoot(matched.id, false);
+          return;
         }
       }
       await this.reload();
@@ -642,43 +707,20 @@ class MoodSiftApp {
       return;
     }
     if (status.state === "running") {
-      this.scanStatus.textContent = `Scanning ${status.root_path}…`;
+      this.scanStatus.textContent = `Scanning ${folderName(status.root_path)}…`;
       return;
     }
     if (status.state === "completed") {
       const counts = `${String(status.indexed)} indexed, ${String(status.skipped)} unchanged, ${String(status.removed)} removed, ${String(status.failed)} failed`;
-      this.scanStatus.textContent = `Finished ${status.root_path}: ${counts}`;
+      this.scanStatus.textContent = `Done (${folderName(status.root_path)}): ${counts}`;
       return;
     }
     this.scanStatus.textContent = "Ready to scan.";
   }
 
-  private confirmClear(): void {
-    const confirmed = window.confirm(
-      "Remove every indexed record and thumbnail? Your image files are never modified.",
-    );
-    if (!confirmed) {
-      return;
-    }
-    void this.performClear();
-  }
-
-  private async performClear(): Promise<void> {
-    try {
-      await clearIndex();
-      this.galleryView.clear();
-      this.offset = 0;
-      this.hasMore = false;
-      this.statusLine.textContent = "Index cleared. Your image files were not touched.";
-      await this.refreshRoots();
-    } catch (error) {
-      this.statusLine.textContent = messageFor(error);
-    }
-  }
-
   private async openRoot(rootId: string): Promise<void> {
     const opened = await openRoot(rootId).catch(() => false);
-    this.statusLine.textContent = opened
+    this.scanStatus.textContent = opened
       ? "Opened the folder."
       : "Could not open the folder.";
   }
@@ -686,10 +728,10 @@ class MoodSiftApp {
   private async removeRoot(rootId: string): Promise<void> {
     const deleted = await deleteRoot(rootId).catch(() => false);
     if (!deleted) {
-      this.statusLine.textContent = "Could not remove folder.";
+      this.scanStatus.textContent = "Could not remove folder.";
       return;
     }
-    this.statusLine.textContent = "Folder removed from index.";
+    this.scanStatus.textContent = "Folder removed from index.";
     if (this.selectedRoot === rootId) {
       this.selectedRoot = null;
     }

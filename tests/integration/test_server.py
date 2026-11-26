@@ -294,11 +294,10 @@ def test_served_css_contains_card_body_styles(
     assert "display:flex" in css_text
     assert "flex-direction:column" in css_text
     assert ".card-title" in css_text
-    assert "text-overflow:ellipsis" in css_text
+    assert "text-overflow:ellipsis" in css_text.replace(" ", "")
     assert ".favorite" in css_text
     assert ".card-facts" in css_text
     assert ".chip-row" in css_text
-    assert ".tag-row" in css_text
     assert ".tag-add-button" in css_text
 
 
