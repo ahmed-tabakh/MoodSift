@@ -171,8 +171,7 @@ class MoodSiftApp {
     logoBadge.append(buildLogoSvg());
     const logoText = element("span", "logo-text", "MOODSIFT");
     logoContainer.append(logoBadge, logoText);
-    const localPill = element("span", "local-badge", "LOCAL");
-    sidebarBrand.append(logoContainer, localPill);
+    sidebarBrand.append(logoContainer);
 
     const addSection = element("div", "sidebar-section");
     const addTitle = element("h2", "panel-title", "Add folder");

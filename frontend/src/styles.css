@@ -108,17 +108,6 @@ body {
   text-transform: uppercase;
 }
 
-.local-badge {
-  padding: 2px 7px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
-  background: var(--panel-raised);
-  color: var(--text-dim);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-}
-
 .sidebar-section {
   display: flex;
   flex-direction: column;
