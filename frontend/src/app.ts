@@ -94,6 +94,7 @@ class MoodSiftApp {
   private scanTimer: number | null = null;
   private sentinelObserver: IntersectionObserver | null = null;
   private sentinelEl: HTMLDivElement | null = null;
+  private scanningRootId: string | null = null;
 
   private readonly galleryView: GalleryView;
   private readonly gallery: HTMLElement;
@@ -281,14 +282,14 @@ class MoodSiftApp {
     this.offset = 0;
     this.hasMore = true;
     this.galleryView.clear();
-    this.setGalleryLoading(true);
+    this.setGalleryLoading(true, "Loading images…");
     await this.loadPage();
   }
 
-  private setGalleryLoading(isLoading: boolean): void {
+  private setGalleryLoading(isLoading: boolean, message?: string): void {
     if (isLoading) {
       this.gallery.classList.add("loading");
-      this.statusLine.textContent = "Loading…";
+      this.statusLine.textContent = message ?? "Loading…";
     } else {
       this.gallery.classList.remove("loading");
       if (this.offset === 0) {
@@ -303,7 +304,9 @@ class MoodSiftApp {
       return;
     }
     this.loading = true;
-    this.setGalleryLoading(true);
+    if (this.offset === 0) {
+      this.setGalleryLoading(true, "Loading images…");
+    }
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;
@@ -339,7 +342,9 @@ class MoodSiftApp {
       if (this.controller === controller) {
         this.controller = null;
         this.loading = false;
-        this.setGalleryLoading(false);
+        if (this.offset === 0) {
+          this.setGalleryLoading(false);
+        }
       }
     }
   }
@@ -437,27 +442,17 @@ class MoodSiftApp {
       const roots = await listRoots();
       const root = roots.find((r) => r.id === rootId);
       if (root && root.is_available && root.image_count === 0) {
-        this.setRootScanning(rootId, true);
+        this.scanningRootId = rootId;
+        this.setGalleryLoading(true, "Scanning folder…");
         this.folderPath.value = root.root_path;
         await this.scan(root.root_path);
-        this.setRootScanning(rootId, false);
+        this.scanningRootId = null;
         return;
       }
     } catch {
       void 0;
     }
     await this.reload();
-  }
-
-  private setRootScanning(rootId: string, isScanning: boolean): void {
-    const item = this.rootsList.querySelector(`li.root-item[data-root-id="${CSS.escape(rootId)}"]`);
-    if (item) {
-      if (isScanning) {
-        item.classList.add("scanning");
-      } else {
-        item.classList.remove("scanning");
-      }
-    }
   }
 
   private updateSelection(): void {
@@ -469,6 +464,11 @@ class MoodSiftApp {
         element.classList.add("selected");
       } else {
         element.classList.remove("selected");
+      }
+      if (this.scanningRootId === id) {
+        element.classList.add("disabled");
+      } else {
+        element.classList.remove("disabled");
       }
     });
     if (this.selectedRoot === null) {
