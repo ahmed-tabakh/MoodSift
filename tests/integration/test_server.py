@@ -277,9 +277,47 @@ def test_static_gallery_bundle_is_served(
     index = test_client.get("/")
     assert index.status_code == 200
     assert "/static/app.js" in index.text
+    assert "/static/app.css" in index.text
     script = test_client.get("/static/app.js")
     assert script.status_code == 200
     assert "javascript" in script.headers["content-type"]
+
+
+def test_served_css_contains_card_body_styles(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices]
+) -> None:
+    test_client, _, _ = client
+    css = test_client.get("/static/app.css")
+    assert css.status_code == 200
+    css_text = css.text
+    assert ".card-body" in css_text
+    assert "display:flex" in css_text
+    assert "flex-direction:column" in css_text
+    assert ".card-title" in css_text
+    assert "text-overflow:ellipsis" in css_text
+    assert ".favorite" in css_text
+    assert ".card-facts" in css_text
+    assert ".chip-row" in css_text
+    assert ".tag-row" in css_text
+    assert ".tag-add-button" in css_text
+
+
+def test_served_js_contains_gallery_view_card_body_logic(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices]
+) -> None:
+    test_client, _, _ = client
+    js = test_client.get("/static/app.js")
+    assert js.status_code == 200
+    js_text = js.text
+    assert "card-body" in js_text
+    assert "card-heading" in js_text
+    assert "card-title" in js_text
+    assert "card-facts" in js_text
+    assert "chip-row" in js_text
+    assert "tag-row" in js_text
+    assert "tag-add-button" in js_text
+    assert "dblclick" in js_text
+    assert "showTagInput" in js_text
 
 
 def test_open_image_endpoint(
