@@ -97,6 +97,9 @@ class MoodSiftApp {
   private sentinelEl: HTMLDivElement | null = null;
   private scanningRootId: string | null = null;
   private requestSeq = 0;
+  private autoScannedRoots = new Set<string>();
+  private isUserSelection = false;
+  private isScanning = false;
 
   private readonly galleryView: GalleryView;
   private readonly gallery: HTMLElement;
@@ -473,38 +476,58 @@ class MoodSiftApp {
       }
 
       item.addEventListener("click", () => {
-        this.selectRoot(root.id);
+        this.selectRoot(root.id, true);
       });
       this.rootsList.append(item);
     }
     this.updateSelection();
   }
 
-  private selectRoot(rootId: string | null): void {
+  private selectRoot(rootId: string | null, userInitiated = false): void {
     this.selectedRoot = rootId;
     this.updateSelection();
     if (rootId !== null) {
-      void this.maybeScanRoot(rootId);
+      if (userInitiated) {
+        this.isUserSelection = true;
+        void this.maybeScanRoot(rootId);
+      } else {
+        void this.reload();
+      }
     } else {
       void this.reload();
     }
   }
 
   private async maybeScanRoot(rootId: string): Promise<void> {
+    if (!this.isUserSelection) {
+      return;
+    }
+    if (this.autoScannedRoots.has(rootId)) {
+      this.isUserSelection = false;
+      return;
+    }
+    if (this.isScanning) {
+      this.isUserSelection = false;
+      return;
+    }
     try {
       const roots = await listRoots();
       const root = roots.find((r) => r.id === rootId);
       if (root && root.is_available && root.image_count === 0) {
+        this.isScanning = true;
         this.scanningRootId = rootId;
         this.setGalleryLoading(true, "Scanning folder…");
         this.folderPath.value = root.root_path;
         await this.scan(root.root_path);
+        this.autoScannedRoots.add(rootId);
         this.scanningRootId = null;
         return;
       }
     } catch {
       void 0;
     } finally {
+      this.isScanning = false;
+      this.isUserSelection = false;
       this.setGalleryLoading(false);
     }
     await this.reload();
@@ -560,8 +583,13 @@ class MoodSiftApp {
     try {
       const status = await startScan(target);
       this.renderScanStatus(status);
-      this.pollScan();
+      if (status.state === "running") {
+        this.pollScan();
+      } else {
+        this.setGalleryLoading(false);
+      }
     } catch (error) {
+      this.setGalleryLoading(false);
       this.scanStatus.textContent = messageFor(error);
     }
   }
@@ -594,7 +622,7 @@ class MoodSiftApp {
         const roots = await listRoots();
         const matched = roots.find((r) => r.root_path === status.root_path);
         if (matched) {
-          this.selectRoot(matched.id);
+          this.selectRoot(matched.id, false);
         }
       }
       await this.reload();
