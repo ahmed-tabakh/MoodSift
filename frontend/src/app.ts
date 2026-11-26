@@ -95,6 +95,7 @@ class MoodSiftApp {
   private sentinelObserver: IntersectionObserver | null = null;
   private sentinelEl: HTMLDivElement | null = null;
   private scanningRootId: string | null = null;
+  private requestSeq = 0;
 
   private readonly galleryView: GalleryView;
   private readonly gallery: HTMLElement;
@@ -254,7 +255,7 @@ class MoodSiftApp {
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting && this.hasMore && !this.loading) {
-            void this.loadPage();
+            void this.loadPage(this.requestSeq);
           }
         }
       },
@@ -282,8 +283,9 @@ class MoodSiftApp {
     this.offset = 0;
     this.hasMore = true;
     this.galleryView.clear();
+    this.requestSeq++;
     this.setGalleryLoading(true, "Loading images…");
-    await this.loadPage();
+    await this.loadPage(this.requestSeq);
   }
 
   private setGalleryLoading(isLoading: boolean, message?: string): void {
@@ -299,7 +301,7 @@ class MoodSiftApp {
     }
   }
 
-  private async loadPage(): Promise<void> {
+  private async loadPage(seq: number): Promise<void> {
     if (this.loading || !this.hasMore) {
       return;
     }
@@ -327,6 +329,9 @@ class MoodSiftApp {
       if (controller.signal.aborted) {
         return;
       }
+      if (seq !== this.requestSeq) {
+        return;
+      }
       this.galleryView.render(page.hits);
       this.offset += page.hits.length;
       this.hasMore = page.hits.length === PAGE_SIZE;
@@ -334,17 +339,18 @@ class MoodSiftApp {
         this.statusLine.textContent =
           this.query.length > 0 ? "No matches." : "No images indexed yet.";
       }
+      if (!this.hasMore && this.sentinelObserver && this.sentinelEl) {
+        this.sentinelObserver.unobserve(this.sentinelEl);
+      }
     } catch (error) {
-      if (!isAbort(error)) {
+      if (!isAbort(error) && seq === this.requestSeq) {
         this.statusLine.textContent = messageFor(error);
       }
     } finally {
-      if (this.controller === controller) {
+      if (this.controller === controller && seq === this.requestSeq) {
         this.controller = null;
         this.loading = false;
-        if (this.offset === 0) {
-          this.setGalleryLoading(false);
-        }
+        this.setGalleryLoading(false);
       }
     }
   }
