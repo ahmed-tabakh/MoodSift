@@ -92,6 +92,8 @@ class MoodSiftApp {
   private controller: AbortController | null = null;
   private debounce: number | null = null;
   private scanTimer: number | null = null;
+  private sentinelObserver: IntersectionObserver | null = null;
+  private sentinelEl: HTMLDivElement | null = null;
 
   private readonly galleryView: GalleryView;
   private readonly gallery: HTMLElement;
@@ -100,7 +102,6 @@ class MoodSiftApp {
   private readonly brightnessSelect: HTMLSelectElement;
   private readonly temperatureSelect: HTMLSelectElement;
   private readonly statusLine: HTMLElement;
-  private readonly moreButton: HTMLButtonElement;
   private readonly folderPanel: HTMLElement;
   private readonly folderPath: HTMLInputElement;
   private readonly scanStatus: HTMLElement;
@@ -180,14 +181,13 @@ class MoodSiftApp {
     this.gallery = element("section", "gallery");
     this.gallery.setAttribute("aria-live", "polite");
 
-    const footer = element("div", "gallery-footer");
-    this.statusLine = element("p", "status-line", "");
-    this.moreButton = element("button", "button", "Load more");
-    this.moreButton.type = "button";
-    this.moreButton.hidden = true;
-    footer.append(this.statusLine, this.moreButton);
+    this.sentinelEl = element("div", "sentinel");
+    this.gallery.append(this.sentinelEl);
 
-    root.replaceChildren(header, this.folderPanel, this.gallery, footer);
+    this.statusLine = element("p", "status-line", "");
+    this.gallery.append(this.statusLine);
+
+    root.replaceChildren(header, this.folderPanel, this.gallery);
 
     this.galleryView = new GalleryView(this.gallery, {
       onFavorite: (record, favorite) => {
@@ -238,15 +238,30 @@ class MoodSiftApp {
     scanButton.addEventListener("click", () => {
       void this.scan(this.folderPath.value);
     });
-    this.moreButton.addEventListener("click", () => {
-      void this.loadPage();
-    });
     clearButton.addEventListener("click", () => {
       this.confirmClear();
     });
 
+    this.setupSentinelObserver();
+
     void this.reload();
     void this.refreshRoots();
+  }
+
+  private setupSentinelObserver(): void {
+    this.sentinelObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && this.hasMore && !this.loading) {
+            void this.loadPage();
+          }
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    if (this.sentinelEl) {
+      this.sentinelObserver.observe(this.sentinelEl);
+    }
   }
 
   private scheduleSearch(): void {
@@ -266,8 +281,21 @@ class MoodSiftApp {
     this.offset = 0;
     this.hasMore = true;
     this.galleryView.clear();
-    this.moreButton.hidden = true;
+    this.setGalleryLoading(true);
     await this.loadPage();
+  }
+
+  private setGalleryLoading(isLoading: boolean): void {
+    if (isLoading) {
+      this.gallery.classList.add("loading");
+      this.statusLine.textContent = "Loading…";
+    } else {
+      this.gallery.classList.remove("loading");
+      if (this.offset === 0) {
+        this.statusLine.textContent =
+          this.query.length > 0 ? "No matches." : "No images indexed yet.";
+      }
+    }
   }
 
   private async loadPage(): Promise<void> {
@@ -275,7 +303,7 @@ class MoodSiftApp {
       return;
     }
     this.loading = true;
-    this.statusLine.textContent = "Searching…";
+    this.setGalleryLoading(true);
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;
@@ -299,12 +327,9 @@ class MoodSiftApp {
       this.galleryView.render(page.hits);
       this.offset += page.hits.length;
       this.hasMore = page.hits.length === PAGE_SIZE;
-      this.moreButton.hidden = !this.hasMore;
       if (this.offset === 0) {
         this.statusLine.textContent =
           this.query.length > 0 ? "No matches." : "No images indexed yet.";
-      } else {
-        this.statusLine.textContent = `${String(this.offset)} images`;
       }
     } catch (error) {
       if (!isAbort(error)) {
@@ -314,6 +339,7 @@ class MoodSiftApp {
       if (this.controller === controller) {
         this.controller = null;
         this.loading = false;
+        this.setGalleryLoading(false);
       }
     }
   }
@@ -411,14 +437,27 @@ class MoodSiftApp {
       const roots = await listRoots();
       const root = roots.find((r) => r.id === rootId);
       if (root && root.is_available && root.image_count === 0) {
+        this.setRootScanning(rootId, true);
         this.folderPath.value = root.root_path;
         await this.scan(root.root_path);
+        this.setRootScanning(rootId, false);
         return;
       }
     } catch {
       void 0;
     }
     await this.reload();
+  }
+
+  private setRootScanning(rootId: string, isScanning: boolean): void {
+    const item = this.rootsList.querySelector(`li.root-item[data-root-id="${CSS.escape(rootId)}"]`);
+    if (item) {
+      if (isScanning) {
+        item.classList.add("scanning");
+      } else {
+        item.classList.remove("scanning");
+      }
+    }
   }
 
   private updateSelection(): void {
@@ -537,7 +576,6 @@ class MoodSiftApp {
       this.galleryView.clear();
       this.offset = 0;
       this.hasMore = false;
-      this.moreButton.hidden = true;
       this.statusLine.textContent = "Index cleared. Your image files were not touched.";
       await this.refreshRoots();
     } catch (error) {
