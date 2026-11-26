@@ -196,6 +196,7 @@ export class GalleryView {
       this.callbacks.onOpenImage(record);
     });
 
+    card.append(body);
     return card;
   }
 
