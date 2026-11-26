@@ -482,7 +482,9 @@ body {
   font-size: 13px;
   font-weight: 500;
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
 }

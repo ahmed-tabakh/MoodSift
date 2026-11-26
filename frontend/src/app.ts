@@ -399,7 +399,26 @@ class MoodSiftApp {
   private selectRoot(rootId: string | null): void {
     this.selectedRoot = rootId;
     this.updateSelection();
-    void this.reload();
+    if (rootId !== null) {
+      void this.maybeScanRoot(rootId);
+    } else {
+      void this.reload();
+    }
+  }
+
+  private async maybeScanRoot(rootId: string): Promise<void> {
+    try {
+      const roots = await listRoots();
+      const root = roots.find((r) => r.id === rootId);
+      if (root && root.is_available && root.image_count === 0) {
+        this.folderPath.value = root.root_path;
+        await this.scan(root.root_path);
+        return;
+      }
+    } catch {
+      void 0;
+    }
+    await this.reload();
   }
 
   private updateSelection(): void {
