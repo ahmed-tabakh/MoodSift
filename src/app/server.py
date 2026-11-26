@@ -372,6 +372,10 @@ def create_app(
             raise HTTPException(status_code=410, detail="library root is offline")
         return {"opened": services.open_folder(Path(root.root_path))}
 
+    @app.delete("/api/roots/{root_id}")
+    def delete_root(root_id: UUID) -> dict[str, bool]:
+        return {"deleted": services.repository.delete_root(root_id)}
+
     @app.post("/api/clear", response_model=ClearedResponse)
     def clear(request: ClearRequest) -> ClearedResponse:
         services.repository.clear_records()

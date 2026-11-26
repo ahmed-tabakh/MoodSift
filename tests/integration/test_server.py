@@ -392,3 +392,69 @@ def test_library_root_includes_image_count(
     roots_after = test_client.get("/api/roots").json()
     assert len(roots_after) == 1
     assert roots_after[0]["image_count"] == 1
+
+
+def test_delete_root_endpoint(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices], library: Path
+) -> None:
+    test_client, repository, services = client
+    scan(test_client, library)
+    services.scan_runner.wait(timeout=30.0)
+    roots = test_client.get("/api/roots").json()
+    assert len(roots) == 1
+    root_id = roots[0]["id"]
+
+    response = test_client.delete(f"/api/roots/{root_id}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": True}
+
+    roots_after = test_client.get("/api/roots").json()
+    assert len(roots_after) == 0
+
+    records = repository.list_recent(GalleryFilters(), 10, 0)
+    assert records == []
+
+
+def test_delete_root_nonexistent(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices]
+) -> None:
+    test_client, _, _ = client
+    fake_id = "00000000-0000-0000-0000-000000000000"
+    response = test_client.delete(f"/api/roots/{fake_id}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": False}
+
+
+def test_delete_root_preserves_other_roots(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices], tmp_path: Path
+) -> None:
+    test_client, repository, services = client
+    lib1 = tmp_path / "lib1"
+    lib2 = tmp_path / "lib2"
+    lib1.mkdir()
+    lib2.mkdir()
+    from PIL import Image
+    Image.new("RGB", (32, 32), (120, 20, 60)).save(lib1 / "a.png")
+    Image.new("RGB", (32, 32), (20, 120, 60)).save(lib2 / "b.png")
+
+    scan(test_client, lib1)
+    services.scan_runner.wait(timeout=30.0)
+    scan(test_client, lib2)
+    services.scan_runner.wait(timeout=30.0)
+
+    roots = test_client.get("/api/roots").json()
+    assert len(roots) == 2
+    root1_id = roots[0]["id"]
+    root2_id = roots[1]["id"]
+
+    response = test_client.delete(f"/api/roots/{root1_id}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": True}
+
+    roots_after = test_client.get("/api/roots").json()
+    assert len(roots_after) == 1
+    assert roots_after[0]["id"] == root2_id
+
+    records = repository.list_recent(GalleryFilters(), 10, 0)
+    assert len(records) == 1
+    assert str(records[0].root_id) == root2_id

@@ -344,7 +344,7 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   return (await response.json()) as unknown;
 }
 
-function jsonInit(method: "POST", body: unknown, signal?: AbortSignal): RequestInit {
+function jsonInit(method: "POST" | "DELETE", body: unknown, signal?: AbortSignal): RequestInit {
   const init: RequestInit = {
     method,
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -459,6 +459,14 @@ export async function openRoot(rootId: string): Promise<boolean> {
     jsonInit("POST", {}),
   );
   return isRecord(payload) && payload.opened === true;
+}
+
+export async function deleteRoot(rootId: string): Promise<boolean> {
+  const payload = await requestJson(
+    `/api/roots/${encodeURIComponent(rootId)}`,
+    jsonInit("DELETE", {}),
+  );
+  return isRecord(payload) && payload.deleted === true;
 }
 
 export async function clearIndex(): Promise<void> {

@@ -797,3 +797,26 @@ class SqliteSearchRepository:
             self._conn.execute("DELETE FROM library_roots")
             self._conn.commit()
             self._checkpoint_and_vacuum()
+
+    def delete_root(self, root_id: UUID) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "SELECT id FROM image_records WHERE root_id = ?", (str(root_id),)
+            )
+            image_ids = [UUID(row["id"]) for row in cursor.fetchall()]
+            if image_ids:
+                placeholders = ",".join("?" for _ in image_ids)
+                self._conn.execute(
+                    f"DELETE FROM images_fts WHERE image_id IN ({placeholders})",
+                    [str(id) for id in image_ids],
+                )
+                self._conn.execute(
+                    "DELETE FROM image_records WHERE root_id = ?",
+                    (str(root_id),),
+                )
+            cursor = self._conn.execute(
+                "DELETE FROM library_roots WHERE id = ?", (str(root_id),)
+            )
+            self._conn.commit()
+            self._checkpoint_and_vacuum()
+            return cursor.rowcount > 0

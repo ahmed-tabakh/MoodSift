@@ -350,3 +350,45 @@ def test_get_records_by_sha256_list_root_id_filter(repository: SqliteSearchRepos
     )
     assert len(filtered) == 1
     assert filtered[0].file_path == "/library1/one.jpg"
+
+
+def test_delete_root_removes_root_and_records(repository: SqliteSearchRepository) -> None:
+    root = LibraryRoot(id=uuid4(), root_path="/library", is_available=True, last_scanned_ms=1)
+    repository.upsert_root(root)
+    record = make_record(root.id, "/library/one.jpg", "a" * 64)
+    repository.upsert_record(record)
+    assert repository.get_by_id(record.id) is not None
+    roots = repository.list_roots()
+    assert len(roots) == 1
+    assert roots[0].id == root.id
+    assert roots[0].root_path == root.root_path
+
+    deleted = repository.delete_root(root.id)
+    assert deleted is True
+    assert repository.list_roots() == []
+    assert repository.get_by_id(record.id) is None
+
+
+def test_delete_root_nonexistent_returns_false(repository: SqliteSearchRepository) -> None:
+    fake_id = uuid4()
+    deleted = repository.delete_root(fake_id)
+    assert deleted is False
+
+
+def test_delete_root_preserves_other_roots(repository: SqliteSearchRepository) -> None:
+    root1 = LibraryRoot(id=uuid4(), root_path="/library1", is_available=True, last_scanned_ms=1)
+    root2 = LibraryRoot(id=uuid4(), root_path="/library2", is_available=True, last_scanned_ms=2)
+    repository.upsert_root(root1)
+    repository.upsert_root(root2)
+    record1 = make_record(root1.id, "/library1/one.jpg", "a" * 64)
+    record2 = make_record(root2.id, "/library2/two.jpg", "b" * 64)
+    repository.upsert_record(record1)
+    repository.upsert_record(record2)
+
+    deleted = repository.delete_root(root1.id)
+    assert deleted is True
+    roots = repository.list_roots()
+    assert len(roots) == 1
+    assert roots[0].id == root2.id
+    assert repository.get_by_id(record1.id) is None
+    assert repository.get_by_id(record2.id) is not None

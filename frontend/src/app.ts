@@ -8,6 +8,7 @@ import type {
 } from "./api_client";
 import {
   clearIndex,
+  deleteRoot,
   listRoots,
   openImage,
   openRoot,
@@ -147,13 +148,10 @@ class MoodSiftApp {
       option("cool", "Cool"),
     );
 
-    const clearButton = element("button", "button danger", "Clear index");
-    clearButton.type = "button";
     controls.append(
       favoriteLabel,
       this.brightnessSelect,
       this.temperatureSelect,
-      clearButton,
     );
     header.append(controls);
 
@@ -239,9 +237,6 @@ class MoodSiftApp {
     });
     scanButton.addEventListener("click", () => {
       void this.scan(this.folderPath.value);
-    });
-    clearButton.addEventListener("click", () => {
-      this.confirmClear();
     });
 
     this.setupSentinelObserver();
@@ -418,11 +413,19 @@ class MoodSiftApp {
         void this.openRoot(root.id);
       });
 
+      const removeBtn = element("button", "button small danger", "×");
+      removeBtn.type = "button";
+      removeBtn.setAttribute("aria-label", `Remove folder ${folderName(root.root_path)}`);
+      removeBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.removeRoot(root.id);
+      });
+
       if (!root.is_available) {
         const state = element("span", "root-state missing", "offline");
         item.append(nameEl, countEl, state, openBtn);
       } else {
-        item.append(nameEl, countEl, openBtn);
+        item.append(nameEl, countEl, openBtn, removeBtn);
       }
 
       item.addEventListener("click", () => {
@@ -594,6 +597,20 @@ class MoodSiftApp {
     this.statusLine.textContent = opened
       ? "Opened the folder."
       : "Could not open the folder.";
+  }
+
+  private async removeRoot(rootId: string): Promise<void> {
+    const deleted = await deleteRoot(rootId).catch(() => false);
+    if (!deleted) {
+      this.statusLine.textContent = "Could not remove folder.";
+      return;
+    }
+    this.statusLine.textContent = "Folder removed from index.";
+    if (this.selectedRoot === rootId) {
+      this.selectedRoot = null;
+    }
+    await this.refreshRoots();
+    await this.reload();
   }
 }
 
