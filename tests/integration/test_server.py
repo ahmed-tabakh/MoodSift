@@ -314,7 +314,6 @@ def test_served_js_contains_gallery_view_card_body_logic(
     assert "card-title" in js_text
     assert "card-facts" in js_text
     assert "chip-row" in js_text
-    assert "tag-row" in js_text
     assert "tag-add-button" in js_text
     assert "dblclick" in js_text
     assert "showTagInput" in js_text

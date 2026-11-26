@@ -147,50 +147,44 @@ export class GalleryView {
 
     const facts = element("p", "card-facts");
     const detail = `${String(record.width)}×${String(record.height)} · ${tagLabel(record)}`;
-    const source = relevance === null ? "" : ` · ${String(Math.round(relevance * 100))}%`;
-    facts.textContent = `${detail}${source}`;
+    const score =
+      relevance !== null && relevance > 0 && relevance < 1
+        ? ` · ${String(Math.round(relevance * 100))}%`
+        : "";
+    facts.textContent = `${detail}${score}`;
     body.append(facts);
 
-    const sceneTags = sceneTagNames(record);
-    if (sceneTags.length > 0) {
-      const chips = element("div", "chip-row");
-      for (const name of sceneTags) {
-        const chip = element("button", "chip", name);
-        chip.type = "button";
-        chip.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.callbacks.onTagClick(name);
-        });
-        chips.append(chip);
-      }
-      body.append(chips);
+    const chips = element("div", "chip-row");
+    for (const name of sceneTagNames(record)) {
+      const chip = element("button", "chip", name);
+      chip.type = "button";
+      chip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.callbacks.onTagClick(name);
+      });
+      chips.append(chip);
     }
 
-    if (record.manual_tags.length > 0) {
-      const manual = element("div", "chip-row manual");
-      for (const name of record.manual_tags) {
-        const chip = element("button", "chip removable", `${name} ×`);
-        chip.type = "button";
-        chip.setAttribute("aria-label", `Remove tag ${name}`);
-        chip.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.callbacks.onRemoveTag(record, name);
-        });
-        manual.append(chip);
-      }
-      body.append(manual);
+    for (const name of record.manual_tags) {
+      const chip = element("button", "chip removable", `${name} ×`);
+      chip.type = "button";
+      chip.setAttribute("aria-label", `Remove tag ${name}`);
+      chip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.callbacks.onRemoveTag(record, name);
+      });
+      chips.append(chip);
     }
 
-    const tagRow = element("div", "tag-row");
     const addButton = element("button", "tag-add-button", "+");
     addButton.type = "button";
     addButton.setAttribute("aria-label", "Add custom tag");
     addButton.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.showTagInput(tagRow, addButton, record);
+      this.showTagInput(body, addButton, record);
     });
-    tagRow.append(addButton);
-    body.append(tagRow);
+    chips.append(addButton);
+    body.append(chips);
 
     card.addEventListener("dblclick", () => {
       this.callbacks.onOpenImage(record);
@@ -201,7 +195,7 @@ export class GalleryView {
   }
 
   private showTagInput(
-    tagRow: HTMLElement,
+    body: HTMLElement,
     addButton: HTMLButtonElement,
     record: ImageRecord,
   ): void {
@@ -238,7 +232,7 @@ export class GalleryView {
       }
     });
 
-    tagRow.append(form);
+    body.append(form);
     input.focus();
   }
 }

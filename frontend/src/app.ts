@@ -102,6 +102,7 @@ class MoodSiftApp {
   private isScanning = false;
 
   private readonly galleryView: GalleryView;
+  private readonly galleryStage: HTMLElement;
   private readonly gallery: HTMLElement;
   private readonly searchInput: HTMLInputElement;
   private readonly favoritesInput: HTMLInputElement;
@@ -231,10 +232,11 @@ class MoodSiftApp {
     this.sentinelEl = element("div", "sentinel");
     this.gallery.append(this.sentinelEl);
 
-    this.statusLine = element("p", "status-line", "");
-    this.gallery.append(this.statusLine);
+    this.galleryStage = element("div", "gallery-stage");
+    this.statusLine = element("p", "status-line gallery-status", "");
+    this.galleryStage.append(this.gallery, this.statusLine);
 
-    root.replaceChildren(header, this.folderPanel, this.gallery);
+    root.replaceChildren(header, this.folderPanel, this.galleryStage);
 
     this.galleryView = new GalleryView(this.gallery, {
       onFavorite: (record, favorite) => {
@@ -332,10 +334,10 @@ class MoodSiftApp {
 
   private setGalleryLoading(isLoading: boolean, message?: string): void {
     if (isLoading) {
-      this.gallery.classList.add("loading");
+      this.galleryStage.classList.add("loading");
       this.statusLine.textContent = message ?? "Loading…";
     } else {
-      this.gallery.classList.remove("loading");
+      this.galleryStage.classList.remove("loading");
       if (this.offset === 0) {
         this.statusLine.textContent =
           this.query.length > 0 ? "No matches." : "No images indexed yet.";
@@ -528,7 +530,9 @@ class MoodSiftApp {
     } finally {
       this.isScanning = false;
       this.isUserSelection = false;
-      this.setGalleryLoading(false);
+      if (this.scanTimer === null) {
+        this.setGalleryLoading(false);
+      }
     }
     await this.reload();
   }
