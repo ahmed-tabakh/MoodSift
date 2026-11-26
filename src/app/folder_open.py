@@ -8,6 +8,13 @@ REVEAL_TIMEOUT_SECONDS = 3
 WSL_DISTRO_ENV = "WSL_DISTRO_NAME"
 
 
+def _open_with_cmd(path: Path) -> bool:
+    converted = _windows_path(path)
+    if converted is None:
+        return False
+    return _spawn(["cmd.exe", "/c", "start", "", f'"{converted}"'])
+
+
 def _is_wsl() -> bool:
     if not sys.platform.startswith("linux"):
         return False
@@ -99,3 +106,31 @@ def open_in_file_manager(path: Path) -> bool:
             return True
         return _open_with_xdg(path)
     return _open_with_xdg(path)
+
+
+def open_image(path: Path) -> bool:
+    if not path.exists() or not path.is_file():
+        return False
+    if sys.platform == "win32":
+        return _spawn(["cmd.exe", "/c", "start", "", f'"{path}"'])
+    if sys.platform == "darwin":
+        return _spawn(["open", str(path)])
+    if _is_wsl():
+        if _is_windows_mount(path):
+            return _open_with_cmd(path)
+        return _spawn(["xdg-open", str(path)])
+    return _spawn(["xdg-open", str(path)])
+
+
+def open_folder(path: Path) -> bool:
+    if not path.exists() or not path.is_dir():
+        return False
+    if sys.platform == "win32":
+        return _spawn(["explorer", str(path)])
+    if sys.platform == "darwin":
+        return _spawn(["open", str(path)])
+    if _is_wsl():
+        if _is_windows_mount(path):
+            return _open_with_explorer(path, select=False)
+        return _spawn(["xdg-open", str(path)])
+    return _spawn(["xdg-open", str(path)])

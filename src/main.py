@@ -5,7 +5,7 @@ import uvicorn
 
 from src.app.collections import CollectionStore, ExportService, SmartAlbumStore
 from src.app.deferred_embedder import DeferredEmbedder
-from src.app.folder_open import open_in_file_manager
+from src.app.folder_open import open_folder, open_image, open_in_file_manager
 from src.app.indexing import IndexingPipeline
 from src.app.instance_lock import InstanceLock
 from src.app.scan_runner import ScanRunner
@@ -63,6 +63,8 @@ def build_services(repository: SqliteSearchRepository) -> tuple[AppServices, Mod
         provisioner=provisioner,
         picker=NativeFolderPicker(),
         open_parent=open_in_file_manager,
+        open_image=open_image,
+        open_folder=open_folder,
         collections=CollectionStore(repository),
         smart_albums=SmartAlbumStore(repository),
         export_service=ExportService(repository),

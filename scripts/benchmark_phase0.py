@@ -10,6 +10,7 @@ from uuid import uuid4
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.color_extractor.buckets import classify_color
 from src.color_extractor.extractor import PillowColorExtractor
 from src.contracts.models import (
     AnalysisError,
@@ -28,6 +29,7 @@ from src.contracts.models import (
     VisionAnalysisSuccess,
 )
 from src.contracts.ports import SemanticEmbedder, VisionIndexer
+from src.folder_scanner.geometry import classify_orientation, classify_resolution
 from src.folder_scanner.metadata import build_metadata_analysis, extract_metadata_tags
 from src.folder_scanner.scanner import (
     file_mtime_ms,
@@ -310,6 +312,9 @@ def index_library(
             file_path=str(path),
             width=width,
             height=height,
+            orientation=classify_orientation(width, height),
+            resolution_class=classify_resolution(width, height),
+            color_bucket=classify_color(color),
             file_size_bytes=max(1, path.stat().st_size),
             file_mtime_ms=file_mtime_ms(path),
             color=color,
@@ -378,6 +383,9 @@ def measure_synthetic(repository: SqliteSearchRepository, rows: int) -> float:
             file_path=f"/synthetic/{index:05d}.jpg",
             width=100,
             height=100,
+            orientation=classify_orientation(100, 100),
+            resolution_class=classify_resolution(100, 100),
+            color_bucket=classify_color(synthetic_color()),
             file_size_bytes=1,
             file_mtime_ms=1,
             color=synthetic_color(),

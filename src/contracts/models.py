@@ -207,6 +207,7 @@ class LibraryRoot(Contract):
     is_available: bool
     last_scanned_ms: int = Field(ge=0)
     device_id: str | None = None
+    image_count: int = Field(ge=0, default=0)
 
 
 class PickedFolder(Contract):
@@ -289,6 +290,7 @@ class GalleryFilters(Contract):
     orientation: Orientation | None = None
     resolution_class: ResolutionClass | None = None
     color_bucket: ColorBucket | None = None
+    root_id: UUID | None = None
 
 
 class SearchHit(Contract):

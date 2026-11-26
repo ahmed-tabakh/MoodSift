@@ -260,3 +260,93 @@ def test_list_recent_orders_by_index(repository: SqliteSearchRepository) -> None
     repository.upsert_record(second)
     recent = repository.list_recent(GalleryFilters(), 10, 0)
     assert [record.indexed_at_ms for record in recent] == [2, 1]
+
+
+def test_list_roots_includes_image_count(repository: SqliteSearchRepository) -> None:
+    root1 = LibraryRoot(id=uuid4(), root_path="/library1", is_available=True, last_scanned_ms=1)
+    root2 = LibraryRoot(id=uuid4(), root_path="/library2", is_available=True, last_scanned_ms=2)
+    repository.upsert_root(root1)
+    repository.upsert_root(root2)
+
+    roots = repository.list_roots()
+    assert len(roots) == 2
+    assert all(r.image_count == 0 for r in roots)
+
+    record1 = make_record(root1.id, "/library1/one.jpg", "a" * 64)
+    record2 = make_record(root1.id, "/library1/two.jpg", "b" * 64)
+    record3 = make_record(root2.id, "/library2/three.jpg", "c" * 64)
+    repository.upsert_record(record1)
+    repository.upsert_record(record2)
+    repository.upsert_record(record3)
+
+    roots = repository.list_roots()
+    counts = {r.root_path: r.image_count for r in roots}
+    assert counts["/library1"] == 2
+    assert counts["/library2"] == 1
+
+
+def test_search_fts_root_id_filter(repository: SqliteSearchRepository) -> None:
+    root1 = LibraryRoot(id=uuid4(), root_path="/library1", is_available=True, last_scanned_ms=1)
+    root2 = LibraryRoot(id=uuid4(), root_path="/library2", is_available=True, last_scanned_ms=2)
+    repository.upsert_root(root1)
+    repository.upsert_root(root2)
+
+    record1 = make_record(root1.id, "/library1/one.jpg", "a" * 64)
+    record2 = make_record(root1.id, "/library1/two.jpg", "b" * 64)
+    record3 = make_record(root2.id, "/library2/three.jpg", "c" * 64)
+    repository.upsert_record(record1)
+    repository.upsert_record(record2)
+    repository.upsert_record(record3)
+
+    all_hits = repository.search_fts("laptop", GalleryFilters(), 10, 0)
+    assert len(all_hits) == 3
+
+    filtered = repository.search_fts("laptop", GalleryFilters(root_id=root1.id), 10, 0)
+    assert len(filtered) == 2
+    assert all(h.record.root_id == root1.id for h in filtered)
+
+    fake_root = uuid4()
+    empty = repository.search_fts("laptop", GalleryFilters(root_id=fake_root), 10, 0)
+    assert empty == []
+
+
+def test_list_recent_root_id_filter(repository: SqliteSearchRepository) -> None:
+    root1 = LibraryRoot(id=uuid4(), root_path="/library1", is_available=True, last_scanned_ms=1)
+    root2 = LibraryRoot(id=uuid4(), root_path="/library2", is_available=True, last_scanned_ms=2)
+    repository.upsert_root(root1)
+    repository.upsert_root(root2)
+
+    record1 = make_record(root1.id, "/library1/one.jpg", "a" * 64, indexed_at_ms=1)
+    record2 = make_record(root1.id, "/library1/two.jpg", "b" * 64, indexed_at_ms=2)
+    record3 = make_record(root2.id, "/library2/three.jpg", "c" * 64, indexed_at_ms=3)
+    repository.upsert_record(record1)
+    repository.upsert_record(record2)
+    repository.upsert_record(record3)
+
+    all_recent = repository.list_recent(GalleryFilters(), 10, 0)
+    assert len(all_recent) == 3
+
+    filtered = repository.list_recent(GalleryFilters(root_id=root1.id), 10, 0)
+    assert len(filtered) == 2
+    assert all(r.root_id == root1.id for r in filtered)
+
+
+def test_get_records_by_sha256_list_root_id_filter(repository: SqliteSearchRepository) -> None:
+    root1 = LibraryRoot(id=uuid4(), root_path="/library1", is_available=True, last_scanned_ms=1)
+    root2 = LibraryRoot(id=uuid4(), root_path="/library2", is_available=True, last_scanned_ms=2)
+    repository.upsert_root(root1)
+    repository.upsert_root(root2)
+
+    record1 = make_record(root1.id, "/library1/one.jpg", "a" * 64)
+    record2 = make_record(root2.id, "/library2/two.jpg", "b" * 64)
+    repository.upsert_record(record1)
+    repository.upsert_record(record2)
+
+    all_records = repository.get_records_by_sha256_list(["a" * 64, "b" * 64], GalleryFilters())
+    assert len(all_records) == 2
+
+    filtered = repository.get_records_by_sha256_list(
+        ["a" * 64, "b" * 64], GalleryFilters(root_id=root1.id)
+    )
+    assert len(filtered) == 1
+    assert filtered[0].file_path == "/library1/one.jpg"

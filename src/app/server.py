@@ -64,6 +64,8 @@ class AppServices:
     provisioner: ModelProvisioner
     picker: FolderPicker | None
     open_parent: Callable[[Path], bool]
+    open_image: Callable[[Path], bool]
+    open_folder: Callable[[Path], bool]
     collections: CollectionStore
     smart_albums: SmartAlbumStore
     export_service: ExportService
@@ -119,6 +121,7 @@ def _filters(
     orientation: Orientation | None,
     resolution_class: ResolutionClass | None,
     color_bucket: ColorBucket | None,
+    root_id: UUID | None = None,
 ) -> GalleryFilters:
     return GalleryFilters(
         favorites_only=favorites,
@@ -127,6 +130,7 @@ def _filters(
         orientation=orientation,
         resolution_class=resolution_class,
         color_bucket=color_bucket,
+        root_id=root_id,
     )
 
 
@@ -209,6 +213,7 @@ def create_app(
         orientation: Orientation | None = None,
         resolution_class: ResolutionClass | None = None,
         color_bucket: ColorBucket | None = None,
+        root_id: UUID | None = None,
     ) -> SearchPage:
         return services.search.search(
             q,
@@ -219,6 +224,7 @@ def create_app(
                 orientation,
                 resolution_class,
                 color_bucket,
+                root_id,
             ),
             limit,
             offset,
@@ -313,6 +319,58 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail="image not found")
         return {"opened": services.open_parent(Path(record.file_path))}
+
+    @app.post("/api/images/{image_id}/open")
+    def open_image(image_id: UUID) -> dict[str, bool]:
+        record = services.repository.get_by_id(image_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        root = next(
+            (
+                candidate
+                for candidate in services.repository.list_roots()
+                if candidate.id == record.root_id
+            ),
+            None,
+        )
+        if root is not None and not root.is_available:
+            raise HTTPException(status_code=410, detail="library root is offline")
+        try:
+            resolved = Path(record.file_path).resolve(strict=True)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="image file is missing") from None
+        except OSError:
+            raise HTTPException(status_code=410, detail="image is unavailable") from None
+        if root is not None:
+            try:
+                root_resolved = Path(root.root_path).resolve(strict=True)
+            except OSError:
+                raise HTTPException(
+                    status_code=410, detail="library root is offline"
+                ) from None
+            if not resolved.is_relative_to(root_resolved):
+                raise HTTPException(
+                    status_code=403, detail="image escapes its library root"
+                )
+        if not resolved.is_file():
+            raise HTTPException(status_code=404, detail="image file is missing")
+        return {"opened": services.open_image(resolved)}
+
+    @app.post("/api/roots/{root_id}/open")
+    def open_root(root_id: UUID) -> dict[str, bool]:
+        root = next(
+            (
+                candidate
+                for candidate in services.repository.list_roots()
+                if candidate.id == root_id
+            ),
+            None,
+        )
+        if root is None:
+            raise HTTPException(status_code=404, detail="root not found")
+        if not root.is_available:
+            raise HTTPException(status_code=410, detail="library root is offline")
+        return {"opened": services.open_folder(Path(root.root_path))}
 
     @app.post("/api/clear", response_model=ClearedResponse)
     def clear(request: ClearRequest) -> ClearedResponse:

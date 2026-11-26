@@ -61,6 +61,8 @@ def client(
         provisioner=provisioner,
         picker=FakePicker(PickedFolder(path=tmp_path / "picked")),
         open_parent=lambda path: True,
+        open_image=lambda path: True,
+        open_folder=lambda path: True,
         collections=CollectionStore(repository),
         smart_albums=SmartAlbumStore(repository),
         export_service=ExportService(repository),
@@ -278,3 +280,77 @@ def test_static_gallery_bundle_is_served(
     script = test_client.get("/static/app.js")
     assert script.status_code == 200
     assert "javascript" in script.headers["content-type"]
+
+
+def test_open_image_endpoint(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices], library: Path
+) -> None:
+    test_client, repository, services = client
+    scan(test_client, library)
+    services.scan_runner.wait(timeout=30.0)
+    record = repository.list_recent(GalleryFilters(), 1, 0)[0]
+
+    response = test_client.post(f"/api/images/{record.id}/open")
+    assert response.status_code == 200
+    assert response.json() == {"opened": True}
+
+    missing = test_client.post("/api/images/00000000-0000-0000-0000-000000000000/open")
+    assert missing.status_code == 404
+
+
+def test_open_root_endpoint(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices], library: Path
+) -> None:
+    test_client, repository, services = client
+    scan(test_client, library)
+    services.scan_runner.wait(timeout=30.0)
+    roots = test_client.get("/api/roots").json()
+    assert len(roots) == 1
+    root_id = roots[0]["id"]
+
+    response = test_client.post(f"/api/roots/{root_id}/open")
+    assert response.status_code == 200
+    assert response.json() == {"opened": True}
+
+    missing = test_client.post("/api/roots/00000000-0000-0000-0000-000000000000/open")
+    assert missing.status_code == 404
+
+
+def test_search_root_id_filter(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices], library: Path
+) -> None:
+    test_client, repository, services = client
+    scan(test_client, library)
+    services.scan_runner.wait(timeout=30.0)
+    roots = test_client.get("/api/roots").json()
+    root_id = roots[0]["id"]
+
+    all_resp = test_client.get("/api/search")
+    assert all_resp.status_code == 200
+    all_hits = all_resp.json()["hits"]
+    assert len(all_hits) == 1
+
+    filtered = test_client.get(f"/api/search?root_id={root_id}")
+    assert filtered.status_code == 200
+    filtered_hits = filtered.json()["hits"]
+    assert len(filtered_hits) == 1
+
+    fake_root = "00000000-0000-0000-0000-000000000000"
+    empty = test_client.get(f"/api/search?root_id={fake_root}")
+    assert empty.status_code == 200
+    assert empty.json()["hits"] == []
+
+
+def test_library_root_includes_image_count(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices], library: Path
+) -> None:
+    test_client, repository, services = client
+    roots_before = test_client.get("/api/roots").json()
+    assert all(r["image_count"] == 0 for r in roots_before)
+
+    scan(test_client, library)
+    services.scan_runner.wait(timeout=30.0)
+
+    roots_after = test_client.get("/api/roots").json()
+    assert len(roots_after) == 1
+    assert roots_after[0]["image_count"] == 1

@@ -186,3 +186,175 @@ def test_windows_path_returns_none_without_wslpath(
 ) -> None:
     monkeypatch.setattr(folder_open.shutil, "which", lambda name: None)
     assert folder_open._windows_path(Path("/mnt/c/Images/image.jpg")) is None
+
+
+def test_open_image_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_image(tmp_path)
+    monkeypatch.setattr(folder_open.sys, "platform", "win32")
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_image(path) is True
+    assert calls == [["cmd.exe", "/c", "start", "", f'"{path}"']]
+
+
+def test_open_image_macos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_image(tmp_path)
+    monkeypatch.setattr(folder_open.sys, "platform", "darwin")
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_image(path) is True
+    assert calls == [["open", str(path)]]
+
+
+def test_open_image_linux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_image(tmp_path)
+    monkeypatch.setattr(folder_open.sys, "platform", "linux")
+    monkeypatch.setattr(folder_open, "_is_wsl", lambda: False)
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_image(path) is True
+    assert calls == [["xdg-open", str(path)]]
+
+
+def test_open_image_wsl_windows_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_image(tmp_path)
+    monkeypatch.setattr(folder_open.sys, "platform", "linux")
+    monkeypatch.setattr(folder_open, "_is_wsl", lambda: True)
+    monkeypatch.setattr(folder_open, "_is_windows_mount", lambda candidate: True)
+    monkeypatch.setattr(
+        folder_open, "_windows_path", lambda candidate: r"C:\Images\image.jpg"
+    )
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_image(path) is True
+    assert calls == [["cmd.exe", "/c", "start", "", r'"C:\Images\image.jpg"']]
+
+
+def test_open_image_wsl_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_image(tmp_path)
+    monkeypatch.setattr(folder_open.sys, "platform", "linux")
+    monkeypatch.setattr(folder_open, "_is_wsl", lambda: True)
+    monkeypatch.setattr(folder_open, "_is_windows_mount", lambda candidate: False)
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_image(path) is True
+    assert calls == [["xdg-open", str(path)]]
+
+
+def test_open_image_missing_file(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.jpg"
+    assert folder_open.open_image(missing) is False
+
+
+def test_open_folder_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    monkeypatch.setattr(folder_open.sys, "platform", "win32")
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_folder(folder) is True
+    assert calls == [["explorer", str(folder)]]
+
+
+def test_open_folder_macos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    monkeypatch.setattr(folder_open.sys, "platform", "darwin")
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_folder(folder) is True
+    assert calls == [["open", str(folder)]]
+
+
+def test_open_folder_linux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    monkeypatch.setattr(folder_open.sys, "platform", "linux")
+    monkeypatch.setattr(folder_open, "_is_wsl", lambda: False)
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_folder(folder) is True
+    assert calls == [["xdg-open", str(folder)]]
+
+
+def test_open_folder_wsl_windows_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    monkeypatch.setattr(folder_open.sys, "platform", "linux")
+    monkeypatch.setattr(folder_open, "_is_wsl", lambda: True)
+    monkeypatch.setattr(folder_open, "_is_windows_mount", lambda candidate: True)
+    monkeypatch.setattr(
+        folder_open, "_windows_path", lambda candidate: r"C:\Images"
+    )
+    calls: list[list[str]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> object:
+        calls.append(list(command))
+        return object()
+
+    monkeypatch.setattr(folder_open.subprocess, "Popen", fake_popen)
+    assert folder_open.open_folder(folder) is True
+    assert calls == [["explorer.exe", r"C:\Images"]]
+
+
+def test_open_folder_missing(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    assert folder_open.open_folder(missing) is False

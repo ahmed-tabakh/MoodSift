@@ -79,6 +79,9 @@ class SqliteSearchRepository:
         if filters.color_bucket is not None:
             clauses.append(f"{alias}.color_bucket = ?")
             params.append(filters.color_bucket.value)
+        if filters.root_id is not None:
+            clauses.append(f"{alias}.root_id = ?")
+            params.append(str(filters.root_id))
         return " AND ".join(clauses), params
 
     def _fts_match(self, query: str) -> str | None:
@@ -203,7 +206,17 @@ class SqliteSearchRepository:
     def list_roots(self) -> list[LibraryRoot]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM library_roots ORDER BY root_path"
+                """
+                SELECT lr.*,
+                       COALESCE(ir.image_count, 0) AS image_count
+                FROM library_roots lr
+                LEFT JOIN (
+                    SELECT root_id, COUNT(*) AS image_count
+                    FROM image_records
+                    GROUP BY root_id
+                ) ir ON ir.root_id = lr.id
+                ORDER BY lr.root_path
+                """
             ).fetchall()
         return [
             LibraryRoot(
@@ -212,6 +225,7 @@ class SqliteSearchRepository:
                 is_available=bool(cast(int, row["is_available"])),
                 last_scanned_ms=cast(int, row["last_scanned_ms"]),
                 device_id=cast(str | None, row["device_id"]),
+                image_count=cast(int, row["image_count"]),
             )
             for row in rows
         ]

@@ -1,21 +1,17 @@
 import type {
   Brightness,
-  ColorBucket,
   ImageRecord,
   LibraryRoot,
-  Orientation,
   PickerUnavailableReason,
-  ProvisioningStatus,
-  ResolutionClass,
   ScanStatus,
   Temperature,
 } from "./api_client";
 import {
   clearIndex,
   listRoots,
-  openParentFolder,
+  openImage,
+  openRoot,
   pickFolder,
-  readProvisioning,
   readScanStatus,
   searchImages,
   startScan,
@@ -27,13 +23,9 @@ import "./styles.css";
 const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 48;
 const SCAN_POLL_MS = 750;
-const PROVISIONING_POLL_MS = 4000;
 
 type BrightnessFilter = Brightness | "any";
 type TemperatureFilter = Temperature | "any";
-type OrientationFilter = Orientation | "any";
-type ResolutionFilter = ResolutionClass | "any";
-type ColorBucketFilter = ColorBucket | "any";
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -58,27 +50,11 @@ function option(value: string, label: string): HTMLOptionElement {
 }
 
 function brightnessFilter(value: string): BrightnessFilter {
-  return value === "dark" || value === "bright" ? value : "any";
+  return value === "dark" || value === "medium" || value === "bright" ? value : "any";
 }
 
 function temperatureFilter(value: string): TemperatureFilter {
-  return value === "warm" || value === "cool" ? value : "any";
-}
-
-function orientationFilter(value: string): OrientationFilter {
-  return value === "ultrawide" || value === "landscape" || value === "square" || value === "portrait" ? value : "any";
-}
-
-function resolutionFilter(value: string): ResolutionFilter {
-  return value === "4k_plus" || value === "2k" || value === "1080p" || value === "below_1080p" ? value : "any";
-}
-
-function colorBucketFilter(value: string): ColorBucketFilter {
-  const buckets: ColorBucket[] = [
-    "black", "white", "gray", "red", "orange", "yellow", "lime",
-    "green", "teal", "cyan", "blue", "indigo", "violet", "magenta", "pink", "unknown"
-  ];
-  return buckets.includes(value as ColorBucket) ? (value as ColorBucketFilter) : "any";
+  return value === "warm" || value === "neutral" || value === "cool" ? value : "any";
 }
 
 function messageFor(error: unknown): string {
@@ -99,21 +75,23 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
+function folderName(path: string): string {
+  const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
 class MoodSiftApp {
   private query = "";
   private brightness: BrightnessFilter = "any";
   private temperature: TemperatureFilter = "any";
-  private orientation: OrientationFilter = "any";
-  private resolution: ResolutionFilter = "any";
-  private colorBucket: ColorBucketFilter = "any";
   private favorites = false;
+  private selectedRoot: string | null = null;
   private offset = 0;
   private hasMore = true;
   private loading = false;
   private controller: AbortController | null = null;
   private debounce: number | null = null;
   private scanTimer: number | null = null;
-  private provisioningTimer: number | null = null;
 
   private readonly galleryView: GalleryView;
   private readonly gallery: HTMLElement;
@@ -121,23 +99,19 @@ class MoodSiftApp {
   private readonly favoritesInput: HTMLInputElement;
   private readonly brightnessSelect: HTMLSelectElement;
   private readonly temperatureSelect: HTMLSelectElement;
-  private readonly orientationSelect: HTMLSelectElement;
-  private readonly resolutionSelect: HTMLSelectElement;
-  private readonly colorBucketSelect: HTMLSelectElement;
   private readonly statusLine: HTMLElement;
   private readonly moreButton: HTMLButtonElement;
-  private readonly provisioningBadge: HTMLElement;
   private readonly folderPanel: HTMLElement;
   private readonly folderPath: HTMLInputElement;
   private readonly scanStatus: HTMLElement;
   private readonly rootsList: HTMLElement;
+  private readonly allRootsItem: HTMLElement;
 
   constructor(root: HTMLElement) {
-    const header = element("header", "app-header");
+    const header = element("header", "terminal-header");
     const brandRow = element("div", "brand-row");
     const title = element("h1", "brand", "MoodSift");
-    this.provisioningBadge = element("span", "badge", "Checking models…");
-    brandRow.append(title, this.provisioningBadge);
+    brandRow.append(title);
     header.append(brandRow);
 
     this.searchInput = element("input", "search-input");
@@ -170,66 +144,17 @@ class MoodSiftApp {
       option("cool", "Cool"),
     );
 
-    this.orientationSelect = element("select", "select");
-    this.orientationSelect.setAttribute("aria-label", "Orientation filter");
-    this.orientationSelect.append(
-      option("any", "Any orientation"),
-      option("ultrawide", "Ultrawide"),
-      option("landscape", "Landscape"),
-      option("square", "Square"),
-      option("portrait", "Portrait"),
-    );
-
-    this.resolutionSelect = element("select", "select");
-    this.resolutionSelect.setAttribute("aria-label", "Resolution filter");
-    this.resolutionSelect.append(
-      option("any", "Any resolution"),
-      option("4k_plus", "4K+"),
-      option("2k", "2K"),
-      option("1080p", "1080p"),
-      option("below_1080p", "Below 1080p"),
-    );
-
-    this.colorBucketSelect = element("select", "select");
-    this.colorBucketSelect.setAttribute("aria-label", "Color filter");
-    this.colorBucketSelect.append(
-      option("any", "Any color"),
-      option("black", "Black"),
-      option("white", "White"),
-      option("gray", "Gray"),
-      option("red", "Red"),
-      option("orange", "Orange"),
-      option("yellow", "Yellow"),
-      option("lime", "Lime"),
-      option("green", "Green"),
-      option("teal", "Teal"),
-      option("cyan", "Cyan"),
-      option("blue", "Blue"),
-      option("indigo", "Indigo"),
-      option("violet", "Violet"),
-      option("magenta", "Magenta"),
-      option("pink", "Pink"),
-      option("unknown", "Unknown"),
-    );
-
-    const foldersButton = element("button", "button", "Folders");
-    foldersButton.type = "button";
     const clearButton = element("button", "button danger", "Clear index");
     clearButton.type = "button";
     controls.append(
       favoriteLabel,
       this.brightnessSelect,
       this.temperatureSelect,
-      this.orientationSelect,
-      this.resolutionSelect,
-      this.colorBucketSelect,
-      foldersButton,
       clearButton,
     );
     header.append(controls);
 
     this.folderPanel = element("section", "folder-panel");
-    this.folderPanel.hidden = true;
     const folderTitle = element("h2", "panel-title", "Library folders");
     const folderRow = element("div", "folder-row");
     this.folderPath = element("input", "folder-input");
@@ -243,6 +168,13 @@ class MoodSiftApp {
     folderRow.append(this.folderPath, browseButton, scanButton);
     this.scanStatus = element("p", "status-line", "");
     this.rootsList = element("ul", "roots-list");
+    this.allRootsItem = element("li", "root-item all");
+    this.allRootsItem.append(
+      element("span", "root-name", "All"),
+      element("span", "root-count", ""),
+    );
+    this.allRootsItem.addEventListener("click", () => this.selectRoot(null));
+    this.rootsList.append(this.allRootsItem);
     this.folderPanel.append(folderTitle, folderRow, this.scanStatus, this.rootsList);
 
     this.gallery = element("section", "gallery");
@@ -279,8 +211,8 @@ class MoodSiftApp {
           record.is_favorite,
         );
       },
-      onOpenFolder: (record) => {
-        void this.reveal(record);
+      onOpenImage: (record) => {
+        void this.openImage(record);
       },
     });
 
@@ -300,24 +232,6 @@ class MoodSiftApp {
       this.temperature = temperatureFilter(this.temperatureSelect.value);
       void this.reload();
     });
-    this.orientationSelect.addEventListener("change", () => {
-      this.orientation = orientationFilter(this.orientationSelect.value);
-      void this.reload();
-    });
-    this.resolutionSelect.addEventListener("change", () => {
-      this.resolution = resolutionFilter(this.resolutionSelect.value);
-      void this.reload();
-    });
-    this.colorBucketSelect.addEventListener("change", () => {
-      this.colorBucket = colorBucketFilter(this.colorBucketSelect.value);
-      void this.reload();
-    });
-    foldersButton.addEventListener("click", () => {
-      this.folderPanel.hidden = !this.folderPanel.hidden;
-      if (!this.folderPanel.hidden) {
-        void this.refreshRoots();
-      }
-    });
     browseButton.addEventListener("click", () => {
       void this.browse();
     });
@@ -333,7 +247,6 @@ class MoodSiftApp {
 
     void this.reload();
     void this.refreshRoots();
-    void this.refreshProvisioning();
   }
 
   private scheduleSearch(): void {
@@ -367,6 +280,7 @@ class MoodSiftApp {
     const controller = new AbortController();
     this.controller = controller;
     try {
+      const rootId = this.selectedRoot === null ? "any" : this.selectedRoot;
       const page = await searchImages(
         {
           query: this.query,
@@ -375,9 +289,7 @@ class MoodSiftApp {
           favorites: this.favorites,
           brightness: this.brightness,
           temperature: this.temperature,
-          orientation: this.orientation,
-          resolution_class: this.resolution,
-          color_bucket: this.colorBucket,
+          root_id: rootId,
         },
         controller.signal,
       );
@@ -420,52 +332,35 @@ class MoodSiftApp {
     }
   }
 
-  private async reveal(record: ImageRecord): Promise<void> {
-    const opened = await openParentFolder(record.id).catch(() => false);
+  private async openImage(record: ImageRecord): Promise<void> {
+    const opened = await openImage(record.id).catch(() => false);
     this.statusLine.textContent = opened
-      ? "Opened the containing folder."
-      : "Could not open the folder.";
-  }
-
-  private async refreshProvisioning(): Promise<void> {
-    if (this.provisioningTimer !== null) {
-      window.clearTimeout(this.provisioningTimer);
-      this.provisioningTimer = null;
-    }
-    try {
-      const status = await readProvisioning();
-      this.renderProvisioning(status);
-      if (status.state === "missing") {
-        this.provisioningTimer = window.setTimeout(() => {
-          void this.refreshProvisioning();
-        }, PROVISIONING_POLL_MS);
-      }
-    } catch (error) {
-      this.provisioningBadge.textContent = messageFor(error);
-    }
-  }
-
-  private renderProvisioning(status: ProvisioningStatus): void {
-    if (status.state === "provisioned") {
-      this.provisioningBadge.textContent = "Models ready · offline";
-    } else if (status.state === "failed") {
-      this.provisioningBadge.textContent = "Model download failed";
-    } else {
-      this.provisioningBadge.textContent = "Downloading models on first run…";
-    }
+      ? "Opened the image."
+      : "Could not open the image.";
   }
 
   private async refreshRoots(): Promise<void> {
     try {
       const roots = await listRoots();
       this.renderRoots(roots);
+      this.updateAllRootsCount(roots);
     } catch (error) {
       this.scanStatus.textContent = messageFor(error);
     }
   }
 
+  private updateAllRootsCount(roots: LibraryRoot[]): void {
+    const total = roots.reduce((sum, r) => sum + r.image_count, 0);
+    const countEl = this.allRootsItem.querySelector(".root-count");
+    if (countEl) {
+      countEl.textContent = total > 0 ? ` (${total})` : "";
+    }
+  }
+
   private renderRoots(roots: LibraryRoot[]): void {
-    this.rootsList.replaceChildren();
+    const existing = this.rootsList.querySelectorAll("li:not(.all)");
+    existing.forEach((el) => el.remove());
+
     if (roots.length === 0) {
       const empty = element("li", "root-empty", "No folders indexed yet.");
       this.rootsList.append(empty);
@@ -473,20 +368,55 @@ class MoodSiftApp {
     }
     for (const root of roots) {
       const item = element("li", "root-item");
-      const label = element("span", "root-path", root.root_path);
-      const state = element(
-        "span",
-        root.is_available ? "root-state" : "root-state missing",
-        root.is_available ? "available" : "offline",
-      );
-      const rescan = element("button", "button small", "Rescan");
-      rescan.type = "button";
-      rescan.addEventListener("click", () => {
-        this.folderPath.value = root.root_path;
-        void this.scan(root.root_path);
+      item.dataset.rootId = root.id;
+
+      const nameEl = element("span", "root-name", folderName(root.root_path));
+      nameEl.title = root.root_path;
+      const countEl = element("span", "root-count", root.image_count > 0 ? ` (${root.image_count})` : "");
+      const openBtn = element("button", "button small", "Open");
+      openBtn.type = "button";
+      openBtn.disabled = !root.is_available;
+      openBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.openRoot(root.id);
       });
-      item.append(label, state, rescan);
+
+      if (!root.is_available) {
+        const state = element("span", "root-state missing", "offline");
+        item.append(nameEl, countEl, state, openBtn);
+      } else {
+        item.append(nameEl, countEl, openBtn);
+      }
+
+      item.addEventListener("click", () => {
+        this.selectRoot(root.id);
+      });
       this.rootsList.append(item);
+    }
+    this.updateSelection();
+  }
+
+  private selectRoot(rootId: string | null): void {
+    this.selectedRoot = rootId;
+    this.updateSelection();
+    void this.reload();
+  }
+
+  private updateSelection(): void {
+    const items = this.rootsList.querySelectorAll("li.root-item");
+    items.forEach((item) => {
+      const element = item as HTMLElement;
+      const id = element.dataset.rootId;
+      if (id === this.selectedRoot) {
+        element.classList.add("selected");
+      } else {
+        element.classList.remove("selected");
+      }
+    });
+    if (this.selectedRoot === null) {
+      this.allRootsItem.classList.add("selected");
+    } else {
+      this.allRootsItem.classList.remove("selected");
     }
   }
 
@@ -542,6 +472,13 @@ class MoodSiftApp {
         return;
       }
       await this.refreshRoots();
+      if (status.state === "completed" && status.root_path) {
+        const roots = await listRoots();
+        const matched = roots.find((r) => r.root_path === status.root_path);
+        if (matched) {
+          this.selectRoot(matched.id);
+        }
+      }
       await this.reload();
     } catch (error) {
       this.scanStatus.textContent = messageFor(error);
@@ -587,6 +524,13 @@ class MoodSiftApp {
     } catch (error) {
       this.statusLine.textContent = messageFor(error);
     }
+  }
+
+  private async openRoot(rootId: string): Promise<void> {
+    const opened = await openRoot(rootId).catch(() => false);
+    this.statusLine.textContent = opened
+      ? "Opened the folder."
+      : "Could not open the folder.";
   }
 }
 

@@ -103,6 +103,7 @@ export interface LibraryRoot {
   is_available: boolean;
   last_scanned_ms: number;
   device_id: string | null;
+  image_count: number;
 }
 
 export type ScanState = "idle" | "running" | "completed" | "failed";
@@ -119,12 +120,6 @@ export interface ScanStatus {
   error: string | null;
 }
 
-export interface ProvisioningStatus {
-  state: "missing" | "provisioned" | "failed";
-  cache_dir: string;
-  models: string[];
-}
-
 export type PickerUnavailableReason = "NO_TK" | "NO_DISPLAY" | "NO_DIALOG_TOOL";
 
 export type PickerOutcome =
@@ -139,9 +134,7 @@ export interface SearchRequest {
   favorites: boolean;
   brightness: Brightness | "any";
   temperature: Temperature | "any";
-  orientation: Orientation | "any";
-  resolution_class: ResolutionClass | "any";
-  color_bucket: ColorBucket | "any";
+  root_id: string | "any";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -297,6 +290,7 @@ function parseRoot(value: unknown): LibraryRoot | null {
     is_available: value.is_available === true,
     last_scanned_ms: asNumber(value.last_scanned_ms),
     device_id: typeof value.device_id === "string" ? value.device_id : null,
+    image_count: asNumber(value.image_count),
   };
 }
 
@@ -331,20 +325,6 @@ export function parseScanStatus(value: unknown): ScanStatus {
     removed: asNumber(value.removed),
     embedding_failures: asNumber(value.embedding_failures),
     error: typeof value.error === "string" ? value.error : null,
-  };
-}
-
-export function parseProvisioning(value: unknown): ProvisioningStatus {
-  if (!isRecord(value)) {
-    throw new Error("Invalid provisioning response");
-  }
-  const state = value.state;
-  const normalized =
-    state === "provisioned" || state === "failed" ? state : "missing";
-  return {
-    state: normalized,
-    cache_dir: asString(value.cache_dir),
-    models: asStringArray(value.models),
   };
 }
 
@@ -393,6 +373,9 @@ export async function searchImages(
   if (request.temperature !== "any") {
     params.set("temperature", request.temperature);
   }
+  if (request.root_id !== "any") {
+    params.set("root_id", request.root_id);
+  }
   const payload = await requestJson(`/api/search?${params.toString()}`, {
     headers: { Accept: "application/json" },
     signal,
@@ -411,12 +394,6 @@ export async function startScan(path: string): Promise<ScanStatus> {
 export async function readScanStatus(): Promise<ScanStatus> {
   return parseScanStatus(
     await requestJson("/api/roots/scan", { headers: { Accept: "application/json" } }),
-  );
-}
-
-export async function readProvisioning(): Promise<ProvisioningStatus> {
-  return parseProvisioning(
-    await requestJson("/api/provisioning", { headers: { Accept: "application/json" } }),
   );
 }
 
@@ -460,9 +437,25 @@ export async function updateAnnotations(
   return parseImageRecord(payload);
 }
 
-export async function openParentFolder(imageId: string): Promise<boolean> {
+export async function openImage(imageId: string): Promise<boolean> {
+  const payload = await requestJson(
+    `/api/images/${encodeURIComponent(imageId)}/open`,
+    jsonInit("POST", {}),
+  );
+  return isRecord(payload) && payload.opened === true;
+}
+
+export async function openFolder(imageId: string): Promise<boolean> {
   const payload = await requestJson(
     `/api/images/${encodeURIComponent(imageId)}/open-folder`,
+    jsonInit("POST", {}),
+  );
+  return isRecord(payload) && payload.opened === true;
+}
+
+export async function openRoot(rootId: string): Promise<boolean> {
+  const payload = await requestJson(
+    `/api/roots/${encodeURIComponent(rootId)}/open`,
     jsonInit("POST", {}),
   );
   return isRecord(payload) && payload.opened === true;

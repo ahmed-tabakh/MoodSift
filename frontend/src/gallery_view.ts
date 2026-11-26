@@ -6,7 +6,7 @@ export interface GalleryCallbacks {
   onTagClick(tag: string): void;
   onAddTag(record: ImageRecord, tag: string): void;
   onRemoveTag(record: ImageRecord, tag: string): void;
-  onOpenFolder(record: ImageRecord): void;
+  onOpenImage(record: ImageRecord): void;
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -138,7 +138,8 @@ export class GalleryView {
       "aria-label",
       record.is_favorite ? "Remove from favorites" : "Add to favorites",
     );
-    favorite.addEventListener("click", () => {
+    favorite.addEventListener("click", (e) => {
+      e.stopPropagation();
       this.callbacks.onFavorite(record, !record.is_favorite);
     });
     heading.append(title, favorite);
@@ -156,7 +157,8 @@ export class GalleryView {
       for (const name of sceneTags) {
         const chip = element("button", "chip", name);
         chip.type = "button";
-        chip.addEventListener("click", () => {
+        chip.addEventListener("click", (e) => {
+          e.stopPropagation();
           this.callbacks.onTagClick(name);
         });
         chips.append(chip);
@@ -170,7 +172,8 @@ export class GalleryView {
         const chip = element("button", "chip removable", `${name} ×`);
         chip.type = "button";
         chip.setAttribute("aria-label", `Remove tag ${name}`);
-        chip.addEventListener("click", () => {
+        chip.addEventListener("click", (e) => {
+          e.stopPropagation();
           this.callbacks.onRemoveTag(record, name);
         });
         manual.append(chip);
@@ -178,36 +181,63 @@ export class GalleryView {
       body.append(manual);
     }
 
+    const tagRow = element("div", "tag-row");
+    const addButton = element("button", "tag-add-button", "+");
+    addButton.type = "button";
+    addButton.setAttribute("aria-label", "Add custom tag");
+    addButton.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.showTagInput(tagRow, addButton, record);
+    });
+    tagRow.append(addButton);
+    body.append(tagRow);
+
+    card.addEventListener("dblclick", () => {
+      this.callbacks.onOpenImage(record);
+    });
+
+    return card;
+  }
+
+  private showTagInput(
+    tagRow: HTMLElement,
+    addButton: HTMLButtonElement,
+    record: ImageRecord,
+  ): void {
+    addButton.hidden = true;
     const form = element("form", "tag-form");
     const input = element("input", "tag-input");
     input.type = "text";
     input.placeholder = "Add tag";
     input.maxLength = 64;
     input.setAttribute("aria-label", `Add tag for ${fileName(record.file_path)}`);
-    const add = element("button", "button small", "Tag");
-    add.type = "submit";
-    form.append(input, add);
+    const save = element("button", "button small", "Save");
+    save.type = "submit";
+    form.append(input, save);
+
+    const cleanup = () => {
+      form.remove();
+      addButton.hidden = false;
+    };
+
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const value = input.value.trim();
       if (value.length === 0) {
+        cleanup();
         return;
       }
       this.callbacks.onAddTag(record, value);
-      input.value = "";
+      cleanup();
     });
-    body.append(form);
 
-    const actions = element("div", "card-actions");
-    const reveal = element("button", "button ghost", "Open folder");
-    reveal.type = "button";
-    reveal.addEventListener("click", () => {
-      this.callbacks.onOpenFolder(record);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        cleanup();
+      }
     });
-    actions.append(reveal);
-    body.append(actions);
-    card.append(body);
 
-    return card;
+    tagRow.append(form);
+    input.focus();
   }
 }

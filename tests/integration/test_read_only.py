@@ -54,6 +54,8 @@ def client(
         ),
         picker=None,
         open_parent=lambda path: True,
+        open_image=lambda path: True,
+        open_folder=lambda path: True,
         collections=CollectionStore(repository),
         smart_albums=SmartAlbumStore(repository),
         export_service=ExportService(repository),
