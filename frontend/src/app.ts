@@ -99,31 +99,109 @@ class MoodSiftApp {
   private requestSeq = 0;
 
   private readonly galleryView: GalleryView;
-  private readonly sidebar: HTMLElement;
-  private readonly main: HTMLElement;
-  private readonly header: HTMLElement;
   private readonly gallery: HTMLElement;
   private readonly searchInput: HTMLInputElement;
   private readonly favoritesInput: HTMLInputElement;
   private readonly brightnessSelect: HTMLSelectElement;
   private readonly temperatureSelect: HTMLSelectElement;
+  private readonly statusLine: HTMLElement;
+  private readonly folderPanel: HTMLElement;
   private readonly folderPath: HTMLInputElement;
   private readonly scanStatus: HTMLElement;
   private readonly rootsList: HTMLElement;
   private readonly allRootsItem: HTMLElement;
-  private readonly statusLine: HTMLElement;
 
   constructor(root: HTMLElement) {
-    root.className = "app-shell";
+    const header = element("header", "terminal-header");
+    const brandRow = element("div", "brand-row");
+    const title = element("h1", "brand", "MoodSift");
+    brandRow.append(title);
+    header.append(brandRow);
 
-    this.sidebar = element("aside", "sidebar");
-    const sidebarLogo = element("div", "sidebar-logo");
-    sidebarLogo.textContent = "MOODSIFT";
-    this.sidebar.append(sidebarLogo);
+    this.searchInput = element("input", "search-input");
+    this.searchInput.type = "search";
+    this.searchInput.placeholder = "Describe a scene, object, color, or mood";
+    this.searchInput.setAttribute("aria-label", "Search images");
+    header.append(this.searchInput);
 
-    const sidebarScanSection = element("section", "sidebar-section");
-    const sidebarScanTitle = element("h3", "sidebar-section-title", "Add Folder");
-    const sidebarFolderRow = element("div", "folder-row");
+    const controls = element("div", "toolbar");
+    const favoriteLabel = element("label", "toggle");
+    this.favoritesInput = element("input");
+    this.favoritesInput.type = "checkbox";
+    favoriteLabel.append(this.favoritesInput, document.createTextNode(" Favorites"));
+
+    this.brightnessSelect = element("select", "select");
+    this.brightnessSelect.setAttribute("aria-label", "Brightness filter");
+    this.brightnessSelect.append(
+      option("any", "Any brightness"),
+      option("dark", "Dark"),
+      option("medium", "Medium"),
+      option("bright", "Bright"),
+    );
+
+    this.temperatureSelect = element("select", "select");
+    this.temperatureSelect.setAttribute("aria-label", "Temperature filter");
+    this.temperatureSelect.append(
+      option("any", "Any temperature"),
+      option("warm", "Warm"),
+      option("neutral", "Neutral"),
+      option("cool", "Cool"),
+    );
+
+    controls.append(
+      favoriteLabel,
+      this.brightnessSelect,
+      this.temperatureSelect,
+    );
+    header.append(controls);
+
+    this.folderPanel = element("section", "folder-panel");
+    const logoContainer = element("div", "sidebar-logo");
+    const logoSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    logoSvg.setAttribute("viewBox", "0 0 24 24");
+    logoSvg.setAttribute("width", "28");
+    logoSvg.setAttribute("height", "28");
+    logoSvg.setAttribute("fill", "none");
+    logoSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    const rect1 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect1.setAttribute("x", "2");
+    rect1.setAttribute("y", "2");
+    rect1.setAttribute("width", "8");
+    rect1.setAttribute("height", "8");
+    rect1.setAttribute("rx", "1.5");
+    rect1.setAttribute("fill", "#60a5fa");
+    rect1.setAttribute("opacity", "0.9");
+    const rect2 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect2.setAttribute("x", "14");
+    rect2.setAttribute("y", "2");
+    rect2.setAttribute("width", "8");
+    rect2.setAttribute("height", "8");
+    rect2.setAttribute("rx", "1.5");
+    rect2.setAttribute("fill", "#60a5fa");
+    rect2.setAttribute("opacity", "0.9");
+    const rect3 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect3.setAttribute("x", "2");
+    rect3.setAttribute("y", "14");
+    rect3.setAttribute("width", "8");
+    rect3.setAttribute("height", "8");
+    rect3.setAttribute("rx", "1.5");
+    rect3.setAttribute("fill", "#3b82f6");
+    rect3.setAttribute("opacity", "0.9");
+    const rect4 = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect4.setAttribute("x", "14");
+    rect4.setAttribute("y", "14");
+    rect4.setAttribute("width", "8");
+    rect4.setAttribute("height", "8");
+    rect4.setAttribute("rx", "1.5");
+    rect4.setAttribute("fill", "#3b82f6");
+    rect4.setAttribute("opacity", "0.9");
+    logoSvg.append(rect1, rect2, rect3, rect4);
+    const logoText = element("span", "logo-text", "MOODSIFT");
+    logoContainer.append(logoSvg, logoText);
+    this.folderPanel.append(logoContainer);
+
+    const folderTitle = element("h2", "panel-title", "Library folders");
+    const folderRow = element("div", "folder-row");
     this.folderPath = element("input", "folder-input");
     this.folderPath.type = "text";
     this.folderPath.placeholder = "/path/to/your/images";
@@ -132,12 +210,8 @@ class MoodSiftApp {
     browseButton.type = "button";
     const scanButton = element("button", "button primary", "Scan folder");
     scanButton.type = "button";
-    sidebarFolderRow.append(this.folderPath, browseButton, scanButton);
-    sidebarScanSection.append(sidebarScanTitle, sidebarFolderRow);
-    this.sidebar.append(sidebarScanSection);
-
-    const sidebarRootsSection = element("section", "sidebar-section");
-    const sidebarRootsTitle = element("h3", "sidebar-section-title", "Library folders");
+    folderRow.append(this.folderPath, browseButton, scanButton);
+    this.scanStatus = element("p", "status-line", "");
     this.rootsList = element("ul", "roots-list");
     this.allRootsItem = element("li", "root-item all");
     this.allRootsItem.append(
@@ -146,59 +220,7 @@ class MoodSiftApp {
     );
     this.allRootsItem.addEventListener("click", () => this.selectRoot(null));
     this.rootsList.append(this.allRootsItem);
-    sidebarRootsSection.append(sidebarRootsTitle, this.rootsList);
-    this.sidebar.append(sidebarRootsSection);
-
-    this.scanStatus = element("p", "status-line", "");
-    this.sidebar.append(this.scanStatus);
-
-    this.main = element("main", "main");
-    this.header = element("header", "main-header");
-
-    this.searchInput = element("input", "search-input");
-    this.searchInput.type = "search";
-    this.searchInput.placeholder = "Describe a scene, object, color, or mood";
-    this.searchInput.setAttribute("aria-label", "Search images");
-    this.header.append(this.searchInput);
-
-    const filtersBar = element("div", "filters-bar");
-
-    const favoriteLabel = element("label", "pill-toggle");
-    this.favoritesInput = element("input");
-    this.favoritesInput.type = "checkbox";
-    favoriteLabel.append(this.favoritesInput, document.createTextNode(" Favorites"));
-
-    const brightnessLabel = element("label", "pill-group");
-    brightnessLabel.append(
-      element("span", "pill-label", "Brightness"),
-    );
-    this.brightnessSelect = element("select", "pill-select");
-    this.brightnessSelect.setAttribute("aria-label", "Brightness filter");
-    this.brightnessSelect.append(
-      option("any", "All"),
-      option("dark", "Dark"),
-      option("medium", "Medium"),
-      option("bright", "Bright"),
-    );
-    brightnessLabel.append(this.brightnessSelect);
-
-    const temperatureLabel = element("label", "pill-group");
-    temperatureLabel.append(
-      element("span", "pill-label", "Temperature"),
-    );
-    this.temperatureSelect = element("select", "pill-select");
-    this.temperatureSelect.setAttribute("aria-label", "Temperature filter");
-    this.temperatureSelect.append(
-      option("any", "All"),
-      option("warm", "Cool"),
-      option("neutral", "Neutral"),
-      option("cool", "Warm"),
-    );
-    temperatureLabel.append(this.temperatureSelect);
-
-    filtersBar.append(favoriteLabel, brightnessLabel, temperatureLabel);
-
-    this.main.append(this.header, filtersBar);
+    this.folderPanel.append(folderTitle, folderRow, this.scanStatus, this.rootsList);
 
     this.gallery = element("section", "gallery");
     this.gallery.setAttribute("aria-live", "polite");
@@ -209,9 +231,7 @@ class MoodSiftApp {
     this.statusLine = element("p", "status-line", "");
     this.gallery.append(this.statusLine);
 
-    this.main.append(this.gallery);
-
-    root.replaceChildren(this.sidebar, this.main);
+    root.replaceChildren(header, this.folderPanel, this.gallery);
 
     this.galleryView = new GalleryView(this.gallery, {
       onFavorite: (record, favorite) => {
@@ -484,6 +504,8 @@ class MoodSiftApp {
       }
     } catch {
       void 0;
+    } finally {
+      this.setGalleryLoading(false);
     }
     await this.reload();
   }
@@ -562,6 +584,11 @@ class MoodSiftApp {
         this.pollScan();
         return;
       }
+      if (status.state === "failed") {
+        this.setGalleryLoading(false);
+        this.scanStatus.textContent = `Scan failed: ${status.error ?? "unknown error"}`;
+        return;
+      }
       await this.refreshRoots();
       if (status.state === "completed" && status.root_path) {
         const roots = await listRoots();
@@ -572,6 +599,7 @@ class MoodSiftApp {
       }
       await this.reload();
     } catch (error) {
+      this.setGalleryLoading(false);
       this.scanStatus.textContent = messageFor(error);
     }
   }
