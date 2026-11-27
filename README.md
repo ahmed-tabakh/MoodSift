@@ -14,8 +14,8 @@
 ---
 
 ## Demo
-![2026-11-27 16-43-57](https://github.com/user-attachments/assets/b82f88f3-e33e-47d8-bf3f-1136b2db51d1)
-<img width="1280" height="767" alt="image" src="https://github.com/user-attachments/assets/4f4b68d5-bd5c-4849-b296-a8a6c52ad0eb" />
+<img width="1271" height="789" alt="image" src="https://github.com/user-attachments/assets/e34bd50f-5d34-4767-9184-2dd5a81fcb6e" />
+<img width="1273" height="792" alt="image" src="https://github.com/user-attachments/assets/e08c6a53-96e7-4827-84a9-8fb10907cbac" />
 
 <!-- Drag and drop demo.mp4 here in the GitHub web editor to replace this line -->
 
