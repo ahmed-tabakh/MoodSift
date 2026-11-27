@@ -318,6 +318,33 @@ def test_served_js_contains_gallery_view_card_body_logic(
     assert "showTagInput" in js_text
 
 
+def test_served_css_contains_collapsible_sidebar_styles(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices]
+) -> None:
+    test_client, _, _ = client
+    css = test_client.get("/static/app.css")
+    assert css.status_code == 200
+    css_text = css.text
+    assert ".sidebar-inner" in css_text
+    assert ".sidebar-collapse-btn" in css_text
+    assert ".sidebar-expand-btn" in css_text
+    assert ".search-row" in css_text
+    assert "sidebar-collapsed" in css_text
+
+
+def test_served_js_contains_collapsible_sidebar_logic(
+    client: tuple[TestClient, SqliteSearchRepository, AppServices]
+) -> None:
+    test_client, _, _ = client
+    js = test_client.get("/static/app.js")
+    assert js.status_code == 200
+    js_text = js.text
+    assert "moodsift.sidebarCollapsed" in js_text
+    assert "sidebar-inner" in js_text
+    assert "sidebar-collapsed" in js_text
+    assert "sidebar-expand-btn" in js_text
+
+
 def test_open_image_endpoint(
     client: tuple[TestClient, SqliteSearchRepository, AppServices], library: Path
 ) -> None:

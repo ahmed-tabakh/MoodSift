@@ -24,6 +24,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 48;
 const SCAN_POLL_MS = 750;
 const SVG_NS = "http://www.w3.org/2000/svg";
+const SIDEBAR_STORAGE_KEY = "moodsift.sidebarCollapsed";
 
 type BrightnessFilter = Brightness | "any";
 type TemperatureFilter = Temperature | "any";
@@ -41,6 +42,23 @@ const TEMPERATURE_OPTIONS: ReadonlyArray<{ value: TemperatureFilter; label: stri
   { value: "neutral", label: "Neutral" },
   { value: "warm", label: "Warm" },
 ];
+
+function readSidebarState(): boolean {
+  try {
+    const value = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    return value === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeSidebarState(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(collapsed));
+  } catch {
+    return;
+  }
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -105,6 +123,25 @@ function buildSearchSvg(): SVGSVGElement {
   return svg;
 }
 
+function buildSidebarIconSvg(): SVGSVGElement {
+  const svg = svgNode("svg", {
+    viewBox: "0 0 24 24",
+    width: "16",
+    height: "16",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.8",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  });
+  svg.append(
+    svgNode("rect", { x: "3", y: "4", width: "18", height: "16", rx: "2.5" }),
+    svgNode("line", { x1: "9", y1: "4", x2: "9", y2: "20" }),
+  );
+  return svg;
+}
+
 function messageFor(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
@@ -148,6 +185,8 @@ class MoodSiftApp {
   private isUserSelection = false;
   private isScanning = false;
 
+  private readonly rootEl: HTMLElement;
+  private sidebarCollapsed: boolean;
   private readonly galleryView: GalleryView;
   private readonly galleryStage: HTMLElement;
   private readonly gallery: HTMLElement;
@@ -157,12 +196,18 @@ class MoodSiftApp {
   private readonly temperatureButtons = new Map<TemperatureFilter, HTMLButtonElement>();
   private readonly statusLine: HTMLElement;
   private readonly folderPanel: HTMLElement;
+  private readonly sidebarInner: HTMLElement;
+  private readonly collapseSidebarButton: HTMLButtonElement;
+  private readonly expandSidebarButton: HTMLButtonElement;
   private readonly folderPath: HTMLInputElement;
   private readonly scanStatus: HTMLElement;
   private readonly rootsList: HTMLElement;
   private readonly allRootsItem: HTMLElement;
 
   constructor(root: HTMLElement) {
+    this.rootEl = root;
+    this.sidebarCollapsed = readSidebarState();
+
     this.folderPanel = element("aside", "folder-panel");
 
     const sidebarBrand = element("div", "sidebar-brand");
@@ -171,7 +216,18 @@ class MoodSiftApp {
     logoBadge.append(buildLogoSvg());
     const logoText = element("span", "logo-text", "MOODSIFT");
     logoContainer.append(logoBadge, logoText);
-    sidebarBrand.append(logoContainer);
+
+    this.collapseSidebarButton = element("button", "sidebar-collapse-btn");
+    this.collapseSidebarButton.type = "button";
+    this.collapseSidebarButton.setAttribute("title", "Hide sidebar (Ctrl+B)");
+    this.collapseSidebarButton.setAttribute("aria-label", "Hide sidebar");
+    this.collapseSidebarButton.setAttribute("aria-expanded", "true");
+    this.collapseSidebarButton.append(buildSidebarIconSvg());
+    this.collapseSidebarButton.addEventListener("click", () => {
+      this.setSidebarCollapsed(!this.sidebarCollapsed);
+    });
+
+    sidebarBrand.append(logoContainer, this.collapseSidebarButton);
 
     const addSection = element("div", "sidebar-section");
     const addTitle = element("h2", "panel-title", "Add folder");
@@ -202,10 +258,24 @@ class MoodSiftApp {
     this.rootsList.append(this.allRootsItem);
     librarySection.append(folderTitle, this.rootsList);
 
-    this.folderPanel.append(sidebarBrand, addSection, librarySection);
+    this.sidebarInner = element("div", "sidebar-inner");
+    this.sidebarInner.append(sidebarBrand, addSection, librarySection);
+    this.folderPanel.append(this.sidebarInner);
 
     const mainArea = element("div", "main-area");
     const header = element("header", "terminal-header");
+
+    this.expandSidebarButton = element("button", "sidebar-expand-btn");
+    this.expandSidebarButton.type = "button";
+    this.expandSidebarButton.setAttribute("title", "Show sidebar (Ctrl+B)");
+    this.expandSidebarButton.setAttribute("aria-label", "Show sidebar");
+    this.expandSidebarButton.setAttribute("aria-expanded", "false");
+    this.expandSidebarButton.setAttribute("aria-hidden", "true");
+    this.expandSidebarButton.tabIndex = -1;
+    this.expandSidebarButton.append(buildSidebarIconSvg());
+    this.expandSidebarButton.addEventListener("click", () => {
+      this.setSidebarCollapsed(!this.sidebarCollapsed);
+    });
 
     const searchWrap = element("div", "search-wrap");
     this.searchInput = element("input", "search-input");
@@ -213,7 +283,9 @@ class MoodSiftApp {
     this.searchInput.placeholder = "Describe a scene, object, color, or mood…";
     this.searchInput.setAttribute("aria-label", "Search images");
     searchWrap.append(buildSearchSvg(), this.searchInput);
-    header.append(searchWrap);
+
+    const searchRow = element("div", "search-row");
+    searchRow.append(this.expandSidebarButton, searchWrap);
 
     const controls = element("div", "toolbar");
 
@@ -271,7 +343,7 @@ class MoodSiftApp {
     }
 
     controls.append(this.favoritesButton, brightnessGroup, temperatureGroup);
-    header.append(controls);
+    header.append(searchRow, controls);
 
     this.galleryStage = element("div", "gallery-stage");
     this.gallery = element("section", "gallery");
@@ -328,6 +400,15 @@ class MoodSiftApp {
     });
 
     this.setupSentinelObserver();
+
+    this.setSidebarCollapsed(this.sidebarCollapsed, false);
+
+    window.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "b") {
+        event.preventDefault();
+        this.setSidebarCollapsed(!this.sidebarCollapsed);
+      }
+    });
 
     void this.reload();
     void this.refreshRoots();
@@ -736,6 +817,21 @@ class MoodSiftApp {
     }
     await this.refreshRoots();
     await this.reload();
+  }
+
+  private setSidebarCollapsed(collapsed: boolean, persist = true): void {
+    this.sidebarCollapsed = collapsed;
+    this.rootEl.classList.toggle("sidebar-collapsed", collapsed);
+    this.collapseSidebarButton.setAttribute("aria-expanded", String(!collapsed));
+    this.expandSidebarButton.setAttribute("aria-expanded", String(collapsed));
+    this.collapseSidebarButton.tabIndex = collapsed ? -1 : 0;
+    this.expandSidebarButton.tabIndex = collapsed ? 0 : -1;
+    this.expandSidebarButton.setAttribute("aria-hidden", String(!collapsed));
+    this.folderPanel.setAttribute("aria-hidden", String(collapsed));
+    this.folderPanel.inert = collapsed;
+    if (persist) {
+      writeSidebarState(collapsed);
+    }
   }
 }
 
