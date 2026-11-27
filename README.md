@@ -1,4 +1,5 @@
-![2026-11-27 16-43-57](https://github.com/user-attachments/assets/b82f88f3-e33e-47d8-bf3f-1136b2db51d1)
+
+
 # MoodSift
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
@@ -13,7 +14,7 @@
 ---
 
 ## Demo
-
+![2026-11-27 16-43-57](https://github.com/user-attachments/assets/b82f88f3-e33e-47d8-bf3f-1136b2db51d1)
 <!-- Drag and drop demo.mp4 here in the GitHub web editor to replace this line -->
 
 ---
